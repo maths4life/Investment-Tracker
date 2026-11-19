@@ -1,290 +1,171 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import type { User, Session } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { loginApi, registerApi, changePasswordApi, deleteAccount as deleteAccountApi } from '../lib/api';
 
-export interface ProfileAccount {
+export interface UserAccount {
   id: string;
-  name: string;
-  password?: string;
+  username: string;
+  email: string;
 }
 
 interface AuthContextType {
-  user: User | null;
-  session: Session | null;
+  user: UserAccount | null;
   loading: boolean;
   isConfigured: boolean;
-  profiles: ProfileAccount[];
   currentProfile: string;
+  login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  register: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  changePassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
   signOut: () => Promise<void>;
-  signInWithPassword: (profileName: string, password: string) => boolean;
-  signInWithMasterKey: (profileName: string, key: string) => boolean;
+  deleteCurrentAccount: () => Promise<void>;
+  // Backward compatibility helpers
+  signInWithPassword: (username: string, password: string) => boolean;
+  signInWithMasterKey: (username: string, key: string) => boolean;
   addProfile: (name: string, password?: string) => Promise<void>;
   removeProfile: (profileId: string) => Promise<void>;
   updateProfilePassword: (newPassword: string) => Promise<void>;
+  profiles: { id: string; name: string }[];
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
-  session: null,
   loading: true,
-  isConfigured: false,
-  profiles: [],
-  currentProfile: 'Personal',
+  isConfigured: true,
+  currentProfile: '',
+  login: async () => ({ success: false }),
+  register: async () => ({ success: false }),
+  changePassword: async () => ({ success: false }),
   signOut: async () => {},
+  deleteCurrentAccount: async () => {},
   signInWithPassword: () => false,
   signInWithMasterKey: () => false,
   addProfile: async () => {},
   removeProfile: async () => {},
   updateProfilePassword: async () => {},
+  profiles: [],
 });
 
-async function loadProfilesFromSupabase(): Promise<ProfileAccount[]> {
-  try {
-    const { data: settingRow } = await supabase
-      .from('settings')
-      .select('value')
-      .eq('user_id', '__global__')
-      .eq('key', 'profiles')
-      .maybeSingle();
-
-    if (settingRow?.value) {
-      try {
-        const parsed = JSON.parse(settingRow.value);
-        if (Array.isArray(parsed)) {
-          // Return the exact stored list from cloud. Never re-insert deleted profiles.
-          return parsed;
-        }
-      } catch {}
-    }
-
-    // Only if nothing exists yet in Supabase:
-    const { data: invRows } = await supabase
-      .from('investments')
-      .select('user_id');
-
-    const uniqueIds = new Set<string>();
-    for (const row of invRows || []) {
-      if (row.user_id && row.user_id !== '__global__') {
-        uniqueIds.add(row.user_id);
-      }
-    }
-
-    if (uniqueIds.size > 0) {
-      return Array.from(uniqueIds).map(id => ({ id, name: `${id} Portfolio` }));
-    }
-
-    return [{ id: 'Malhar', name: 'Malhar Portfolio' }];
-  } catch (err) {
-    console.error('Failed to load profiles from Supabase:', err);
-    try {
-      const saved = localStorage.getItem('app_saved_profiles');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [];
-  }
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<UserAccount | null>(null);
   const [loading, setLoading] = useState(true);
-  const [profiles, setProfiles] = useState<ProfileAccount[]>(() => {
-    try {
-      const saved = localStorage.getItem('app_saved_profiles');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return [];
-  });
-  const [currentProfile, setCurrentProfile] = useState<string>(() => {
-    return localStorage.getItem('app_current_profile') || '';
-  });
 
-  const configured = isSupabaseConfigured();
-
-  // Load profiles directly from Supabase cloud
+  // Restore session from active login
   useEffect(() => {
-    loadProfilesFromSupabase()
-      .then(fetched => {
-        if (Array.isArray(fetched) && fetched.length > 0) {
-          setProfiles(fetched);
-          localStorage.setItem('app_saved_profiles', JSON.stringify(fetched));
-        }
-      })
-      .catch(err => console.error('Failed to load cloud profiles:', err));
+    const savedUser = localStorage.getItem('auth_username') || localStorage.getItem('app_current_profile');
+    const isAuth = localStorage.getItem('app_master_auth') === 'true';
+
+    if (savedUser && isAuth) {
+      setUser({
+        id: savedUser,
+        username: savedUser,
+        email: `${savedUser.toLowerCase()}@portfolio.local`,
+      });
+    }
+    setLoading(false);
   }, []);
 
-  // Load active session
-  useEffect(() => {
-    const isMasterAuth = localStorage.getItem('app_master_auth');
-    const savedActiveProfile = localStorage.getItem('app_current_profile') || 'Personal';
-
-    if (isMasterAuth === 'true') {
-      const mockUser: any = {
-        id: savedActiveProfile,
-        email: `${savedActiveProfile.toLowerCase()}@portfolio.local`,
-        user_metadata: { full_name: `${savedActiveProfile} Portfolio` },
-      };
-      setUser(mockUser);
-      setCurrentProfile(savedActiveProfile);
-      setLoading(false);
-      return;
-    }
-
-    if (!configured) {
-      setLoading(false);
-      return;
-    }
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (localStorage.getItem('app_master_auth') === 'true') return;
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
-  }, [configured]);
-
-  const addProfile = async (name: string, password?: string) => {
-    const clean = name.trim();
-    if (!clean) return;
-    const exists = profiles.some(p => p.id.toLowerCase() === clean.toLowerCase());
-    let updated = profiles;
-    const newP: ProfileAccount = { id: clean, name: `${clean} Portfolio`, password: password ?? '' };
-    if (!exists) {
-      updated = [...profiles, newP];
-      setProfiles(updated);
-      localStorage.setItem('app_saved_profiles', JSON.stringify(updated));
-    }
-
-    // Immediately activate the new account session
-    localStorage.setItem('app_master_auth', 'true');
-    localStorage.setItem('app_current_profile', clean);
-    const masterUser: any = {
-      id: clean,
-      email: `${clean.toLowerCase()}@portfolio.local`,
-      user_metadata: { full_name: `${clean} Portfolio` },
-    };
-    setUser(masterUser);
-    setCurrentProfile(clean);
+  const login = async (username: string, password: string): Promise<{ success: boolean; error?: string }> => {
+    const cleanUser = username.trim();
+    if (!cleanUser) return { success: false, error: 'Username is required.' };
 
     try {
-      await supabase
-        .from('settings')
-        .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updated) });
-    } catch (e) {
-      console.error('Failed to sync new profile to cloud:', e);
-    }
-  };
-
-  const updateProfilePassword = async (newPassword: string) => {
-    const updated = profiles.map(p => {
-      if (p.id.toLowerCase() === currentProfile.toLowerCase()) {
-        return { ...p, password: newPassword };
+      const res = await loginApi(cleanUser, password);
+      if (res.success && res.user) {
+        const authedUser: UserAccount = {
+          id: res.user.id,
+          username: res.user.username,
+          email: `${res.user.username.toLowerCase()}@portfolio.local`,
+        };
+        setUser(authedUser);
+        localStorage.setItem('auth_username', authedUser.username);
+        localStorage.setItem('app_current_profile', authedUser.username);
+        localStorage.setItem('app_master_auth', 'true');
+        return { success: true };
       }
-      return p;
-    });
-    setProfiles(updated);
-    localStorage.setItem('app_saved_profiles', JSON.stringify(updated));
-    try {
-      await supabase
-        .from('settings')
-        .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updated) });
-    } catch (e) {
-      console.error('Failed to update profile password in cloud:', e);
+      return { success: false, error: 'Login failed.' };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { success: false, error: msg };
     }
   };
 
-  const removeProfile = async (profileId: string) => {
-    const updated = profiles.filter(p => p.id.toLowerCase() !== profileId.toLowerCase());
-    setProfiles(updated);
-    localStorage.setItem('app_saved_profiles', JSON.stringify(updated));
+  const register = async (username: string, password: string): Promise<{ success: boolean; error?: string }> => {
+    const cleanUser = username.trim();
+    if (!cleanUser) return { success: false, error: 'Username is required.' };
+
     try {
-      await supabase
-        .from('settings')
-        .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updated) });
-      await supabase.from('holdings_prices').delete().eq('user_id', profileId);
-      await supabase.from('transactions').delete().eq('user_id', profileId);
-      await supabase.from('investments').delete().eq('user_id', profileId);
-      await supabase.from('settings').delete().eq('user_id', profileId);
-    } catch (e) {
-      console.error('Failed to delete profile from cloud:', e);
+      const res = await registerApi(cleanUser, password);
+      if (res.success && res.user) {
+        const authedUser: UserAccount = {
+          id: res.user.id,
+          username: res.user.username,
+          email: `${res.user.username.toLowerCase()}@portfolio.local`,
+        };
+        setUser(authedUser);
+        localStorage.setItem('auth_username', authedUser.username);
+        localStorage.setItem('app_current_profile', authedUser.username);
+        localStorage.setItem('app_master_auth', 'true');
+        return { success: true };
+      }
+      return { success: false, error: 'Registration failed.' };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { success: false, error: msg };
+    }
+  };
+
+  const changePassword = async (newPassword: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      await changePasswordApi(newPassword);
+      return { success: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { success: false, error: msg };
     }
   };
 
   const signOut = async () => {
+    localStorage.removeItem('auth_username');
+    localStorage.removeItem('app_current_profile');
     localStorage.removeItem('app_master_auth');
-    if (configured) {
-      await supabase.auth.signOut();
-    }
     setUser(null);
-    setSession(null);
   };
 
-  // Sign-in with portfolio password (or master key fallback)
-  const signInWithPassword = (profileId: string, inputPass: string): boolean => {
-    const cleanId = profileId.trim();
-    let target = profiles.find(p => p.id.toLowerCase() === cleanId.toLowerCase());
-    if (!target) {
-      try {
-        const saved: ProfileAccount[] = JSON.parse(localStorage.getItem('app_saved_profiles') || '[]');
-        target = saved.find(p => p.id.toLowerCase() === cleanId.toLowerCase());
-      } catch {}
-    }
-    const masterKey = import.meta.env.VITE_MASTER_KEY || 'admin123';
-
-    let isMatch = false;
-    if (target && target.password !== undefined && target.password !== null && target.password !== '') {
-      isMatch = target.password === inputPass || inputPass === masterKey;
-    } else {
-      isMatch = inputPass === 'admin123' || inputPass === masterKey;
-    }
-
-    if (isMatch) {
-      const activeId = target?.id || cleanId;
-      localStorage.setItem('app_master_auth', 'true');
-      localStorage.setItem('app_current_profile', activeId);
-
-      const masterUser: any = {
-        id: activeId,
-        email: `${activeId.toLowerCase()}@portfolio.local`,
-        user_metadata: { full_name: `${activeId} Portfolio` },
-      };
-      setUser(masterUser);
-      setCurrentProfile(activeId);
-      return true;
-    }
-    return false;
+  const deleteCurrentAccount = async () => {
+    await deleteAccountApi();
+    await signOut();
   };
 
-  const signInWithMasterKey = (profileId: string, inputKey: string): boolean => {
-    return signInWithPassword(profileId, inputKey);
+  // Backward compatibility methods
+  const signInWithPassword = (_username: string, _password: string) => false;
+  const signInWithMasterKey = (_username: string, _key: string) => false;
+  const addProfile = async (name: string, password?: string) => {
+    await register(name, password || '');
+  };
+  const removeProfile = async (_profileId: string) => {
+    await deleteCurrentAccount();
+  };
+  const updateProfilePassword = async (newPassword: string) => {
+    await changePassword(newPassword);
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        session,
         loading,
-        isConfigured: configured,
-        profiles,
-        currentProfile,
+        isConfigured: true,
+        currentProfile: user?.username || '',
+        login,
+        register,
+        changePassword,
         signOut,
+        deleteCurrentAccount,
         signInWithPassword,
         signInWithMasterKey,
         addProfile,
         removeProfile,
         updateProfilePassword,
+        profiles: user ? [{ id: user.username, name: `${user.username} Portfolio` }] : [],
       }}
     >
       {children}

@@ -38,6 +38,25 @@ export class ApiError extends Error {
   }
 }
 
+// Auth
+export const loginApi = (username: string, password: string) =>
+  request<{ success: boolean; user: { id: string; username: string } }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+
+export const registerApi = (username: string, password: string) =>
+  request<{ success: boolean; user: { id: string; username: string } }>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+
+export const changePasswordApi = (newPassword: string) =>
+  request<{ success: boolean; message: string }>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ newPassword }),
+  });
+
 // Profiles
 export interface ProfileAccount {
   id: string;

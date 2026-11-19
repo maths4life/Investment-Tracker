@@ -7,6 +7,7 @@ import dashboardRouter from './routes/dashboard.js';
 import settingsRouter from './routes/settings.js';
 import exportImportRouter from './routes/exportImport.js';
 import profilesRouter from './routes/profiles.js';
+import authRouter from './routes/auth.js';
 import { authMiddleware } from './middleware/auth.js';
 
 try {
@@ -24,10 +25,13 @@ app.get('/', (_req, res) => {
   res.json({ status: 'ok', message: 'Investment Tracker API is live and healthy (Supabase Backend)' });
 });
 
-app.use(authMiddleware); // Scopes all endpoints by userId
+// Public auth routes (login, register)
+app.use('/api/auth', authRouter);
+app.use('/api/profiles', profilesRouter);
+
+app.use(authMiddleware); // Scopes all following endpoints by userId
 
 // API routes
-app.use('/api/profiles', profilesRouter);
 app.use('/api/investments', investmentsRouter);
 app.use('/api/investments/:id/transactions', transactionsRouter);
 app.use('/api/transactions', txCrudRouter);
@@ -39,7 +43,15 @@ app.use('/api/import', exportImportRouter);
 
 // Global error handler
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(err);
+  console.error('[API Error]:', err);
+  const msg = err.message || '';
+  if (msg.includes('fetch failed') || msg.includes('ENOTFOUND') || msg.includes('getaddrinfo')) {
+    res.status(503).json({
+      error: 'Database connection failed',
+      message: 'Your Supabase database project is currently paused or unreachable. Please visit https://supabase.com/dashboard and click "Restore project".',
+    });
+    return;
+  }
   res.status(500).json({ error: 'Internal server error', message: err.message });
 });
 
