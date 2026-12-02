@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { supabase } from '../supabase.js';
+import { getGlobalProfiles, saveGlobalProfiles, supabase } from '../supabase.js';
 
 const router = Router();
 
@@ -20,50 +20,37 @@ router.post('/register', async (req, res, next) => {
       return;
     }
 
-    // 1. Check if username already exists in settings or investments
-    const { data: existingPass } = await supabase
+    // 1. Check if username already exists (case-insensitive) in password settings
+    const { data: passRows, error: passErr } = await supabase
       .from('settings')
-      .select('value')
-      .eq('user_id', cleanUser)
-      .eq('key', 'password')
-      .maybeSingle();
+      .select('user_id')
+      .eq('key', 'password');
 
-    if (existingPass) {
+    if (passErr) throw passErr;
+
+    if ((passRows || []).some(r => r.user_id.toLowerCase() === cleanUser.toLowerCase())) {
       res.status(400).json({ error: 'An account with this username already exists. Please sign in.' });
       return;
     }
 
     // Also check profiles list in __global__
-    const { data: profilesRow } = await supabase
-      .from('settings')
-      .select('value')
-      .eq('user_id', '__global__')
-      .eq('key', 'profiles')
-      .maybeSingle();
-
-    let profiles: { id: string; name: string; password?: string }[] = [];
-    if (profilesRow?.value) {
-      try {
-        profiles = JSON.parse(profilesRow.value) || [];
-      } catch {}
-    }
-
+    const profiles = await getGlobalProfiles();
     if (profiles.some(p => p.id.toLowerCase() === cleanUser.toLowerCase())) {
       res.status(400).json({ error: 'An account with this username already exists. Please sign in.' });
       return;
     }
 
     // 2. Save account password in settings
-    await supabase.from('settings').upsert([
+    const { error: upsertErr } = await supabase.from('settings').upsert([
       { user_id: cleanUser, key: 'password', value: cleanPass },
       { user_id: cleanUser, key: 'created_at', value: new Date().toISOString() },
     ]);
 
+    if (upsertErr) throw upsertErr;
+
     // 3. Add to global profiles list
     const updatedProfiles = [...profiles, { id: cleanUser, name: `${cleanUser} Portfolio`, password: cleanPass }];
-    await supabase
-      .from('settings')
-      .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updatedProfiles) });
+    await saveGlobalProfiles(updatedProfiles);
 
     res.status(201).json({
       success: true,
@@ -80,27 +67,26 @@ router.post('/login', async (req, res, next) => {
     const { username, password } = req.body;
     const cleanUser = (username || '').trim();
     const inputPass = String(password ?? '');
-    const masterKey = process.env.VITE_MASTER_KEY || 'admin123';
 
     if (!cleanUser) {
       res.status(400).json({ error: 'Username is required.' });
       return;
     }
 
-    // 1. Check user-specific password in settings
-    const { data: passRow } = await supabase
+    // 1. Check user-specific password in settings (case-insensitive username match)
+    const { data: passRows, error: passErr } = await supabase
       .from('settings')
-      .select('value')
-      .eq('user_id', cleanUser)
-      .eq('key', 'password')
-      .maybeSingle();
+      .select('user_id, value')
+      .eq('key', 'password');
 
-    if (passRow?.value !== undefined && passRow?.value !== null) {
-      const storedPass = passRow.value;
-      if (storedPass === inputPass || inputPass === masterKey) {
+    if (passErr) throw passErr;
+
+    const passRow = (passRows || []).find(r => r.user_id.toLowerCase() === cleanUser.toLowerCase());
+    if (passRow && passRow.value !== undefined && passRow.value !== null) {
+      if (passRow.value === inputPass) {
         res.json({
           success: true,
-          user: { id: cleanUser, username: cleanUser },
+          user: { id: passRow.user_id, username: passRow.user_id },
         });
         return;
       }
@@ -109,27 +95,17 @@ router.post('/login', async (req, res, next) => {
     }
 
     // 2. Check global profiles list for pre-existing accounts
-    const { data: profilesRow } = await supabase
-      .from('settings')
-      .select('value')
-      .eq('user_id', '__global__')
-      .eq('key', 'profiles')
-      .maybeSingle();
-
-    let profiles: { id: string; name: string; password?: string }[] = [];
-    if (profilesRow?.value) {
-      try {
-        profiles = JSON.parse(profilesRow.value) || [];
-      } catch {}
-    }
-
+    const profiles = await getGlobalProfiles();
     const matched = profiles.find(p => p.id.toLowerCase() === cleanUser.toLowerCase());
     if (matched) {
-      const storedPass = matched.password;
-      const isMatch = storedPass ? (storedPass === inputPass || inputPass === masterKey) : (inputPass === 'admin123' || inputPass === masterKey);
+      const hasPassword = matched.password !== undefined && matched.password !== null;
+      const isMatch = hasPassword ? matched.password === inputPass : inputPass === 'admin123';
       if (isMatch) {
-        // Cache password in settings table for fast future lookups
-        await supabase.from('settings').upsert({ user_id: matched.id, key: 'password', value: inputPass });
+        const { error: cacheErr } = await supabase
+          .from('settings')
+          .upsert({ user_id: matched.id, key: 'password', value: inputPass });
+        if (cacheErr) throw cacheErr;
+
         res.json({
           success: true,
           user: { id: matched.id, username: matched.id },
@@ -140,20 +116,24 @@ router.post('/login', async (req, res, next) => {
       return;
     }
 
-    // 3. Check if investments exist for this user
-    const { data: invRows } = await supabase
+    // 3. Check if investments exist for a legacy profile
+    const { data: invRows, error: invErr } = await supabase
       .from('investments')
-      .select('id')
-      .eq('user_id', cleanUser)
-      .limit(1);
+      .select('user_id');
 
-    if (invRows && invRows.length > 0) {
-      // Legacy account with investments but no password set: allow admin123 or masterKey
-      if (inputPass === 'admin123' || inputPass === masterKey) {
-        await supabase.from('settings').upsert({ user_id: cleanUser, key: 'password', value: inputPass });
+    if (invErr) throw invErr;
+
+    const legacyInv = (invRows || []).find(r => r.user_id?.toLowerCase() === cleanUser.toLowerCase());
+    if (legacyInv) {
+      if (inputPass === 'admin123') {
+        const { error: cacheErr } = await supabase
+          .from('settings')
+          .upsert({ user_id: legacyInv.user_id, key: 'password', value: inputPass });
+        if (cacheErr) throw cacheErr;
+
         res.json({
           success: true,
-          user: { id: cleanUser, username: cleanUser },
+          user: { id: legacyInv.user_id, username: legacyInv.user_id },
         });
         return;
       }
@@ -170,32 +150,26 @@ router.post('/login', async (req, res, next) => {
 // POST /api/auth/change-password
 router.post('/change-password', async (req, res, next) => {
   try {
-    const userId = req.userId;
+    const userId = (req.headers['x-user-id'] as string)?.trim() || req.userId;
     const { newPassword } = req.body;
     const cleanPass = String(newPassword ?? '');
 
-    if (!userId) {
+    if (!userId || userId === 'default-profile') {
       res.status(401).json({ error: 'Not authenticated.' });
       return;
     }
 
-    // Save in settings
-    await supabase.from('settings').upsert({ user_id: userId, key: 'password', value: cleanPass });
-
-    // Also update in profiles list
-    const { data: profilesRow } = await supabase
+    const { error: passErr } = await supabase
       .from('settings')
-      .select('value')
-      .eq('user_id', '__global__')
-      .eq('key', 'profiles')
-      .maybeSingle();
+      .upsert({ user_id: userId, key: 'password', value: cleanPass });
+    if (passErr) throw passErr;
 
-    if (profilesRow?.value) {
-      try {
-        const profiles: { id: string; name: string; password?: string }[] = JSON.parse(profilesRow.value);
-        const updated = profiles.map(p => p.id.toLowerCase() === userId.toLowerCase() ? { ...p, password: cleanPass } : p);
-        await supabase.from('settings').upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updated) });
-      } catch {}
+    const profiles = await getGlobalProfiles();
+    if (profiles.length > 0) {
+      const updated = profiles.map(p =>
+        p.id.toLowerCase() === userId.toLowerCase() ? { ...p, password: cleanPass } : p
+      );
+      await saveGlobalProfiles(updated);
     }
 
     res.json({ success: true, message: 'Password updated successfully.' });

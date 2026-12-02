@@ -9,6 +9,7 @@ import exportImportRouter from './routes/exportImport.js';
 import profilesRouter from './routes/profiles.js';
 import authRouter from './routes/auth.js';
 import { authMiddleware } from './middleware/auth.js';
+import { isDbConnectivityError, supabase } from './supabase.js';
 
 try {
   process.loadEnvFile();
@@ -20,9 +21,28 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// Health check endpoint for root
+// Health check endpoints (root and /api/health)
 app.get('/', (_req, res) => {
   res.json({ status: 'ok', message: 'Investment Tracker API is live and healthy (Supabase Backend)' });
+});
+
+app.get('/api/health', async (_req, res) => {
+  try {
+    const { error } = await supabase.from('settings').select('key').limit(1);
+    if (error) throw error;
+    res.json({ status: 'ok', db: 'connected' });
+  } catch (err) {
+    if (isDbConnectivityError(err)) {
+      res.status(503).json({
+        status: 'degraded',
+        error: 'Database connection failed',
+        message: 'Your Supabase database project is currently paused or unreachable. Please visit https://supabase.com/dashboard and click "Restore project".',
+      });
+      return;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ status: 'error', error: 'Health check failed', message: msg });
+  }
 });
 
 // Public auth routes (login, register)
@@ -42,17 +62,19 @@ app.use('/api/export', exportImportRouter);
 app.use('/api/import', exportImportRouter);
 
 // Global error handler
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('[API Error]:', err);
-  const msg = err.message || '';
-  if (msg.includes('fetch failed') || msg.includes('ENOTFOUND') || msg.includes('getaddrinfo')) {
+  if (isDbConnectivityError(err)) {
     res.status(503).json({
       error: 'Database connection failed',
       message: 'Your Supabase database project is currently paused or unreachable. Please visit https://supabase.com/dashboard and click "Restore project".',
     });
     return;
   }
-  res.status(500).json({ error: 'Internal server error', message: err.message });
+  const msg = typeof err === 'object' && err !== null && 'message' in err
+    ? String((err as { message: unknown }).message)
+    : String(err);
+  res.status(500).json({ error: 'Internal server error', message: msg });
 });
 
 app.listen(PORT, () => {

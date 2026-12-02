@@ -149,13 +149,14 @@ router.get('/:id/history', async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid id' }); return; }
 
-    const { data: inv } = await supabase
+    const { data: inv, error: invErr } = await supabase
       .from('investments')
       .select('*')
       .eq('id', id)
       .eq('user_id', userId)
       .maybeSingle();
 
+    if (invErr) throw invErr;
     if (!inv) { res.status(404).json({ error: 'Not found' }); return; }
 
     const txs = await getAllTxsForInvestment(id, userId);

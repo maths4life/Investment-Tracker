@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { supabase } from '../supabase.js';
+import { getGlobalProfiles, saveGlobalProfiles, supabase } from '../supabase.js';
 
 const router = Router();
 
@@ -49,10 +49,12 @@ router.put('/', async (req, res, next) => {
       if (error) throw error;
     }
 
-    const { data: rows } = await supabase
+    const { data: rows, error: fetchErr } = await supabase
       .from('settings')
       .select('key, value')
       .eq('user_id', userId);
+
+    if (fetchErr) throw fetchErr;
 
     const settings: Record<string, string> = {};
     for (const row of rows || []) settings[row.key] = row.value;
@@ -62,18 +64,32 @@ router.put('/', async (req, res, next) => {
   }
 });
 
-// DELETE /api/settings/account - Delete all account data for this profile
+// DELETE /api/settings/account - Delete all account data and profile entry
 router.delete('/account', async (req, res, next) => {
   try {
     const userId = req.userId;
-    await supabase.from('holdings_prices').delete().eq('user_id', userId);
-    await supabase.from('transactions').delete().eq('user_id', userId);
-    await supabase.from('investments').delete().eq('user_id', userId);
-    await supabase.from('settings').delete().eq('user_id', userId);
+    const results = await Promise.all([
+      supabase.from('holdings_prices').delete().eq('user_id', userId),
+      supabase.from('transactions').delete().eq('user_id', userId),
+      supabase.from('investments').delete().eq('user_id', userId),
+      supabase.from('settings').delete().eq('user_id', userId),
+    ]);
+
+    for (const r of results) {
+      if (r.error) throw r.error;
+    }
+
+    const profiles = await getGlobalProfiles();
+    if (profiles.length > 0) {
+      const updated = profiles.filter(p => p.id.toLowerCase() !== userId.toLowerCase());
+      if (updated.length !== profiles.length) {
+        await saveGlobalProfiles(updated);
+      }
+    }
+
     res.json({ success: true, message: `Account ${userId} deleted successfully.` });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: 'Failed to delete account', details: msg });
+  } catch (err) {
+    next(err);
   }
 });
 

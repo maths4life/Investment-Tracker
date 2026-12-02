@@ -8,10 +8,19 @@ const router = Router();
 router.get('/json', async (req, res, next) => {
   try {
     const userId = req.userId;
-    const { data: investments } = await supabase.from('investments').select('*').eq('user_id', userId);
-    const { data: transactions } = await supabase.from('transactions').select('*').eq('user_id', userId);
-    const { data: settings } = await supabase.from('settings').select('*').eq('user_id', userId);
-    const { data: holdingsPrices } = await supabase.from('holdings_prices').select('*').eq('user_id', userId);
+    const [invRes, txRes, setRes, hpRes] = await Promise.all([
+      supabase.from('investments').select('*').eq('user_id', userId),
+      supabase.from('transactions').select('*').eq('user_id', userId),
+      supabase.from('settings').select('*').eq('user_id', userId),
+      supabase.from('holdings_prices').select('*').eq('user_id', userId),
+    ]);
+    for (const r of [invRes, txRes, setRes, hpRes]) {
+      if (r.error) throw r.error;
+    }
+    const investments = invRes.data;
+    const transactions = txRes.data;
+    const settings = setRes.data;
+    const holdingsPrices = hpRes.data;
 
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="investment-tracker-backup-${new Date().toISOString().slice(0, 10)}.json"`);
@@ -32,12 +41,14 @@ router.get('/json', async (req, res, next) => {
 router.get('/csv', async (req, res, next) => {
   try {
     const userId = req.userId;
-    const { data: transactions } = await supabase
+    const { data: transactions, error: csvErr } = await supabase
       .from('transactions')
       .select('*, investments(name, category)')
       .eq('user_id', userId)
       .order('date', { ascending: false })
       .order('id', { ascending: false });
+
+    if (csvErr) throw csvErr;
 
     const headers = ['id', 'investment_name', 'category', 'type', 'date', 'amount_paise', 'amount_inr', 'note', 'stock_name', 'shares', 'price_per_share', 'created_at'];
     const rows = (transactions || []).map((t: any) => [
@@ -108,10 +119,15 @@ router.post('/json', async (req, res, next) => {
     const data = parsed.data;
 
     // Clear existing for this profile
-    await supabase.from('holdings_prices').delete().eq('user_id', userId);
-    await supabase.from('transactions').delete().eq('user_id', userId);
-    await supabase.from('investments').delete().eq('user_id', userId);
-    await supabase.from('settings').delete().eq('user_id', userId);
+    const clearResults = await Promise.all([
+      supabase.from('holdings_prices').delete().eq('user_id', userId),
+      supabase.from('transactions').delete().eq('user_id', userId),
+      supabase.from('investments').delete().eq('user_id', userId),
+      supabase.from('settings').delete().eq('user_id', userId),
+    ]);
+    for (const r of clearResults) {
+      if (r.error) throw r.error;
+    }
 
     if (data.investments.length > 0) {
       const invToInsert = data.investments.map(i => ({ ...i, user_id: userId }));
@@ -138,9 +154,8 @@ router.post('/json', async (req, res, next) => {
     }
 
     res.json({ success: true, invested: data.investments.length, transactions: data.transactions.length });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: 'Import failed', details: msg });
+  } catch (err) {
+    next(err);
   }
 });
 

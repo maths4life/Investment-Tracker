@@ -1,5 +1,5 @@
 // @ts-ignore — node:sqlite is available in Node 24+ with --experimental-sqlite
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
@@ -61,12 +61,12 @@ class DB {
   }
 }
 
-function flattenArgs(args: unknown[]): unknown[] {
+function flattenArgs(args: unknown[]): SQLInputValue[] {
   // If a single object (not array) is passed, spread its values in insertion order
   if (args.length === 1 && args[0] !== null && typeof args[0] === 'object' && !Array.isArray(args[0])) {
-    return Object.values(args[0] as Record<string, unknown>);
+    return Object.values(args[0] as Record<string, SQLInputValue>);
   }
-  return args;
+  return args as SQLInputValue[];
 }
 
 export const db = new DB(DB_PATH);

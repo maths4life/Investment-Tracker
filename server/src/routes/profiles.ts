@@ -1,12 +1,9 @@
 import { Router } from 'express';
-import { supabase } from '../supabase.js';
+import { getGlobalProfiles, saveGlobalProfiles, supabase, type StoredProfile } from '../supabase.js';
 
 const router = Router();
 
-export interface ProfileItem {
-  id: string;
-  name: string;
-}
+export type ProfileItem = StoredProfile;
 
 const DEFAULT_PROFILES: ProfileItem[] = [
   { id: 'Personal', name: 'Personal Portfolio' },
@@ -14,12 +11,14 @@ const DEFAULT_PROFILES: ProfileItem[] = [
 ];
 
 async function getStoredProfiles(): Promise<ProfileItem[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('settings')
     .select('value')
     .eq('user_id', '__global__')
     .eq('key', 'profiles')
     .maybeSingle();
+
+  if (error) throw error;
 
   if (data?.value) {
     try {
@@ -29,9 +28,11 @@ async function getStoredProfiles(): Promise<ProfileItem[]> {
   }
 
   // If not yet saved in settings, check for existing user_ids in investments
-  const { data: invRows } = await supabase
+  const { data: invRows, error: invErr } = await supabase
     .from('investments')
     .select('user_id');
+
+  if (invErr) throw invErr;
 
   const existingUserIds = new Set<string>();
   for (const row of invRows || []) {
@@ -52,10 +53,7 @@ async function getStoredProfiles(): Promise<ProfileItem[]> {
   }
 
   const combined = Array.from(profilesMap.values());
-  // Save combined to Supabase so it's initialized
-  await supabase
-    .from('settings')
-    .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(combined) });
+  await saveGlobalProfiles(combined);
 
   return combined;
 }
@@ -88,11 +86,7 @@ router.post('/', async (req, res, next) => {
     }
 
     const newProfile: ProfileItem = { id: clean, name: `${clean} Portfolio` };
-    const updated = [...profiles, newProfile];
-
-    await supabase
-      .from('settings')
-      .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updated) });
+    await saveGlobalProfiles([...profiles, newProfile]);
 
     res.status(201).json(newProfile);
   } catch (err) {
@@ -109,18 +103,20 @@ router.delete('/:id', async (req, res, next) => {
       return;
     }
 
-    // 1. Remove from global profiles list
-    const profiles = await getStoredProfiles();
+    const profiles = await getGlobalProfiles();
     const updated = profiles.filter(p => p.id.toLowerCase() !== profileId.toLowerCase());
-    await supabase
-      .from('settings')
-      .upsert({ user_id: '__global__', key: 'profiles', value: JSON.stringify(updated) });
+    await saveGlobalProfiles(updated);
 
-    // 2. Wipe data in Supabase for this profile
-    await supabase.from('holdings_prices').delete().eq('user_id', profileId);
-    await supabase.from('transactions').delete().eq('user_id', profileId);
-    await supabase.from('investments').delete().eq('user_id', profileId);
-    await supabase.from('settings').delete().eq('user_id', profileId);
+    const results = await Promise.all([
+      supabase.from('holdings_prices').delete().eq('user_id', profileId),
+      supabase.from('transactions').delete().eq('user_id', profileId),
+      supabase.from('investments').delete().eq('user_id', profileId),
+      supabase.from('settings').delete().eq('user_id', profileId),
+    ]);
+
+    for (const r of results) {
+      if (r.error) throw r.error;
+    }
 
     res.json({ success: true, message: `Profile ${profileId} deleted successfully.` });
   } catch (err) {
@@ -129,4 +125,3 @@ router.delete('/:id', async (req, res, next) => {
 });
 
 export default router;
-

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Download, Upload, Info, Check, AlertCircle, Trash2, ShieldAlert, LogOut } from 'lucide-react';
-import { getSettings, updateSettings, exportJSON, exportCSV, importJSON, deleteAccount } from '../lib/api';
+import { getSettings, updateSettings, exportJSON, exportCSV, importJSON } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import { CATEGORIES } from '../types';
 import type { Settings as SettingsType } from '../types';
@@ -8,7 +8,7 @@ import Modal from '../components/Modal';
 import { useAuth } from '../context/AuthContext';
 
 export default function Settings() {
-  const { user, signOut, currentProfile, removeProfile, updateProfilePassword } = useAuth();
+  const { user, signOut, currentProfile, changePassword, deleteCurrentAccount } = useAuth();
   const { data: settings, loading, refetch } = useApi<SettingsType>(getSettings);
 
   const [allocations, setAllocations] = useState<Record<string, number>>({});
@@ -20,6 +20,7 @@ export default function Settings() {
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [passwordSavedMsg, setPasswordSavedMsg] = useState(false);
+  const [passwordErrorMsg, setPasswordErrorMsg] = useState<string | null>(null);
 
   // Dismissible notice state
   const [noticeDismissed, setNoticeDismissed] = useState(true);
@@ -205,10 +206,16 @@ export default function Settings() {
                 type="button"
                 onClick={async () => {
                   if (!newPasswordInput) return;
-                  await updateProfilePassword(newPasswordInput);
-                  setPasswordSavedMsg(true);
-                  setNewPasswordInput('');
-                  setTimeout(() => setPasswordSavedMsg(false), 3000);
+                  setPasswordErrorMsg(null);
+                  setPasswordSavedMsg(false);
+                  const res = await changePassword(newPasswordInput);
+                  if (res.success) {
+                    setPasswordSavedMsg(true);
+                    setNewPasswordInput('');
+                    setTimeout(() => setPasswordSavedMsg(false), 3000);
+                  } else {
+                    setPasswordErrorMsg(res.error || 'Failed to update password.');
+                  }
                 }}
                 className="btn text-xs py-1.5"
               >
@@ -218,6 +225,9 @@ export default function Settings() {
                 <span className="text-xs text-positive flex items-center gap-1 font-medium">
                   <Check size={13} strokeWidth={2} /> Password updated
                 </span>
+              )}
+              {passwordErrorMsg && (
+                <span className="text-xs text-negative">{passwordErrorMsg}</span>
               )}
             </div>
           </div>
@@ -427,9 +437,7 @@ export default function Settings() {
               onClick={async () => {
                 setDeletingAccount(true);
                 try {
-                  await deleteAccount();
-                  await removeProfile(currentProfile);
-                  await signOut();
+                  await deleteCurrentAccount();
                 } catch (err: unknown) {
                   alert(err instanceof Error ? err.message : 'Failed to delete account');
                   setDeletingAccount(false);

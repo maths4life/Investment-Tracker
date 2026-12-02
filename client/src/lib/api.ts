@@ -1,18 +1,16 @@
-import { supabase } from './supabase';
-
 // API client
 
 const BASE = '/api';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const { data: { session } } = await supabase.auth.getSession();
-  const token = session?.access_token;
-  const currentProfile = localStorage.getItem('app_current_profile') || 'default-profile';
+  const currentProfile =
+    localStorage.getItem('auth_username') ||
+    localStorage.getItem('app_current_profile') ||
+    'default-profile';
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-user-id': currentProfile,
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options?.headers as Record<string, string>),
   };
 
@@ -21,8 +19,19 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     headers,
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new ApiError(res.status, body.error ?? res.statusText, body.details);
+    const text = await res.text().catch(() => '');
+    let body: { error?: string; message?: string; details?: unknown } = {};
+    try {
+      body = text ? JSON.parse(text) : {};
+    } catch {
+      // Non-JSON response such as HTML 404/502/504 from reverse proxy
+    }
+    const errMsg =
+      (body.error === 'Database connection failed' && body.message ? body.message : null) ||
+      body.error ||
+      body.message ||
+      (res.statusText ? `${res.status} ${res.statusText}` : `Server error (HTTP ${res.status})`);
+    throw new ApiError(res.status, errMsg, body.details);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -37,6 +46,10 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+// Health
+export const checkHealthApi = () =>
+  request<{ status: string; db?: string; message?: string; error?: string }>('/health');
 
 // Auth
 export const loginApi = (username: string, password: string) =>

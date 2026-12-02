@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { KeyRound, ShieldCheck, ArrowRight, AlertCircle, User, UserPlus, LogIn } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { KeyRound, ShieldCheck, ArrowRight, AlertCircle, User, UserPlus, LogIn, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { checkHealthApi } from '../lib/api';
 
 export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
   const { login, register } = useAuth();
@@ -8,7 +9,21 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [slowNotice, setSlowNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Pre-warm the backend on page load and surface DB issues immediately
+  useEffect(() => {
+    let active = true;
+    checkHealthApi().catch((err: unknown) => {
+      if (!active) return;
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('paused') || msg.includes('Database connection failed')) {
+        setErrorMsg(msg);
+      }
+    });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,6 +36,9 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
     }
 
     setSubmitting(true);
+    setSlowNotice(false);
+    const slowTimer = setTimeout(() => setSlowNotice(true), 2500);
+
     try {
       if (isRegisterMode) {
         const res = await register(cleanUser, password);
@@ -38,6 +56,8 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
         }
       }
     } finally {
+      clearTimeout(slowTimer);
+      setSlowNotice(false);
       setSubmitting(false);
     }
   };
@@ -109,6 +129,7 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
                   type="text"
                   required
                   autoFocus
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="input pl-8 text-xs"
@@ -123,6 +144,7 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
                 <KeyRound size={14} className="absolute left-2.5 top-2.5 text-muted pointer-events-none" />
                 <input
                   type="password"
+                  autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="input pl-8 text-xs font-mono"
@@ -146,8 +168,14 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
                   ? (isRegisterMode ? 'Creating Account...' : 'Signing In...')
                   : (isRegisterMode ? 'Create Account' : 'Sign In')}
               </span>
-              <ArrowRight size={13} strokeWidth={1.5} />
+              {submitting ? <Loader2 size={13} className="animate-spin" /> : <ArrowRight size={13} strokeWidth={1.5} />}
             </button>
+
+            {slowNotice && (
+              <p className="text-[11px] text-muted text-center">
+                Waking up backend server, this can take up to 30–50s on the first request...
+              </p>
+            )}
           </form>
 
           {/* Bottom helper */}

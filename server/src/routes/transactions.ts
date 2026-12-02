@@ -50,16 +50,17 @@ async function validateBusinessRules(
 router.get('/', async (req, res, next) => {
   try {
     const userId = req.userId;
-    const investmentId = parseInt(req.params.id, 10);
+    const investmentId = parseInt((req.params as { id?: string }).id ?? '', 10);
     if (isNaN(investmentId)) { res.status(400).json({ error: 'Invalid investment id' }); return; }
 
-    const { data: inv } = await supabase
+    const { data: inv, error: invError } = await supabase
       .from('investments')
       .select('id')
       .eq('id', investmentId)
       .eq('user_id', userId)
       .maybeSingle();
 
+    if (invError) throw invError;
     if (!inv) { res.status(404).json({ error: 'Investment not found' }); return; }
 
     const { type, from, to, stock, q } = req.query as Record<string, string>;
@@ -108,16 +109,17 @@ router.get('/', async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const userId = req.userId;
-    const investmentId = parseInt(req.params.id, 10);
+    const investmentId = parseInt((req.params as { id?: string }).id ?? '', 10);
     if (isNaN(investmentId)) { res.status(400).json({ error: 'Invalid investment id' }); return; }
 
-    const { data: inv } = await supabase
+    const { data: inv, error: invError } = await supabase
       .from('investments')
       .select('id')
       .eq('id', investmentId)
       .eq('user_id', userId)
       .maybeSingle();
 
+    if (invError) throw invError;
     if (!inv) { res.status(404).json({ error: 'Investment not found' }); return; }
 
     const parsed = CreateTxSchema.safeParse(req.body);

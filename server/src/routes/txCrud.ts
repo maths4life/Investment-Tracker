@@ -65,13 +65,14 @@ router.patch('/:id', async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid id' }); return; }
 
-    const { data: existing } = await supabase
+    const { data: existing, error: fetchErr } = await supabase
       .from('transactions')
       .select('*')
       .eq('id', id)
       .eq('user_id', userId)
       .maybeSingle();
 
+    if (fetchErr) throw fetchErr;
     if (!existing) { res.status(404).json({ error: 'Not found' }); return; }
 
     const parsed = UpdateTxSchema.safeParse(req.body);

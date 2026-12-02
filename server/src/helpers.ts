@@ -10,22 +10,25 @@ export interface InvestmentRow {
 }
 
 export async function getInvestmentWithMetrics(id: number, userId: string = 'default-profile', today: Date = new Date()) {
-  const { data: inv } = await supabase
+  const { data: inv, error: invError } = await supabase
     .from('investments')
     .select('*')
     .eq('id', id)
     .eq('user_id', userId)
     .maybeSingle();
 
+  if (invError) throw invError;
   if (!inv) return null;
 
-  const { data: txsData } = await supabase
+  const { data: txsData, error: txError } = await supabase
     .from('transactions')
     .select('*')
     .eq('investment_id', id)
     .eq('user_id', userId)
     .order('date', { ascending: true })
     .order('id', { ascending: true });
+
+  if (txError) throw txError;
 
   const txs: TxRow[] = (txsData || []).map(t => ({
     ...t,
@@ -39,11 +42,13 @@ export async function getInvestmentWithMetrics(id: number, userId: string = 'def
   // stock holdings if category is Stocks
   let holdings = null;
   if (inv.category === 'Stocks') {
-    const { data: priceRows } = await supabase
+    const { data: priceRows, error: priceErr } = await supabase
       .from('holdings_prices')
       .select('stock_name, price_per_share')
       .eq('investment_id', id)
       .eq('user_id', userId);
+
+    if (priceErr) throw priceErr;
 
     const priceMap: Record<string, number> = {};
     for (const p of priceRows || []) {
@@ -66,13 +71,15 @@ export async function getInvestmentWithMetrics(id: number, userId: string = 'def
 }
 
 export async function getAllTxsForInvestment(id: number, userId: string = 'default-profile'): Promise<TxRow[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('transactions')
     .select('*')
     .eq('investment_id', id)
     .eq('user_id', userId)
     .order('date', { ascending: true })
     .order('id', { ascending: true });
+
+  if (error) throw error;
 
   return (data || []).map(t => ({
     ...t,

@@ -88,13 +88,15 @@ router.get('/', async (req, res, next) => {
     const worst = performers[performers.length - 1] ?? null;
 
     // Recent 8 transactions
-    const { data: rawRecentTxs } = await supabase
+    const { data: rawRecentTxs, error: recentErr } = await supabase
       .from('transactions')
       .select('*, investments(name, category)')
       .eq('user_id', userId)
       .order('date', { ascending: false })
       .order('id', { ascending: false })
       .limit(8);
+
+    if (recentErr) throw recentErr;
 
     const recentTxs = (rawRecentTxs || []).map((t: any) => ({
       ...t,
@@ -104,12 +106,14 @@ router.get('/', async (req, res, next) => {
     }));
 
     // Settings: target allocation
-    const { data: targetRow } = await supabase
+    const { data: targetRow, error: targetErr } = await supabase
       .from('settings')
       .select('value')
       .eq('user_id', userId)
       .eq('key', 'target_allocation')
       .maybeSingle();
+
+    if (targetErr) throw targetErr;
 
     let targetAllocation: Record<string, number> = {};
     if (targetRow?.value) {
@@ -145,10 +149,12 @@ router.get('/history', async (req, res, next) => {
     const today = new Date();
     const toDate = today.toISOString().slice(0, 10);
 
-    const { data: investmentsData } = await supabase
+    const { data: investmentsData, error: invErr } = await supabase
       .from('investments')
       .select('*')
       .eq('user_id', userId);
+
+    if (invErr) throw invErr;
 
     const investments = (investmentsData || []) as InvestmentRow[];
     const sets: InvestmentTxSet[] = await Promise.all(
