@@ -173,7 +173,7 @@ export default function AuthPage({ onLoginSuccess }: { onLoginSuccess?: () => vo
 
             {slowNotice && (
               <p className="text-[11px] text-muted text-center">
-                Waking up backend server, this can take up to 30–50s on the first request...
+                Connecting to server, please wait...
               </p>
             )}
           </form>
