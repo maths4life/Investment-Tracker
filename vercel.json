@@ -3,14 +3,14 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "functions": {
-    "api/index.mjs": {
-      "includeFiles": "server/{dist/**,package.json}"
+    "api/index.js": {
+      "includeFiles": "api/_app.cjs"
     }
   },
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index.mjs?__path=$1"
+      "destination": "/api/index?__path=$1"
     },
     {
       "source": "/((?!api/).*)",

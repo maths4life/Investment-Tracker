@@ -30,6 +30,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
       (body.error === 'Database connection failed' && body.message ? body.message : null) ||
       body.error ||
       body.message ||
+      (res.status === 404 ? `API route not found (HTTP 404 on ${url})` : null) ||
       (res.statusText ? `${res.status} ${res.statusText}` : `Server error (HTTP ${res.status})`);
     throw new ApiError(res.status, errMsg, body.details);
   }

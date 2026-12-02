@@ -4,6 +4,7 @@ server/data/
 *.db-wal
 node_modules/
 dist/
+api/_app.cjs
 .env
 .env.local
 .env.*.local
