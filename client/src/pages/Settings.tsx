@@ -1,26 +1,17 @@
 import { useState, useEffect } from 'react';
-import { Download, Upload, Info, Check, AlertCircle, Trash2, ShieldAlert, LogOut } from 'lucide-react';
+import { Download, Upload, Info, Check, AlertCircle } from 'lucide-react';
 import { getSettings, updateSettings, exportJSON, exportCSV, importJSON } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import { CATEGORIES } from '../types';
 import type { Settings as SettingsType } from '../types';
 import Modal from '../components/Modal';
-import { useAuth } from '../context/AuthContext';
 
 export default function Settings() {
-  const { user, signOut, currentProfile, changePassword, deleteCurrentAccount } = useAuth();
   const { data: settings, loading, refetch } = useApi<SettingsType>(getSettings);
 
   const [allocations, setAllocations] = useState<Record<string, number>>({});
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [savingAlloc, setSavingAlloc] = useState(false);
-
-  // Account deletion & password state
-  const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
-  const [deletingAccount, setDeletingAccount] = useState(false);
-  const [newPasswordInput, setNewPasswordInput] = useState('');
-  const [passwordSavedMsg, setPasswordSavedMsg] = useState(false);
-  const [passwordErrorMsg, setPasswordErrorMsg] = useState<string | null>(null);
 
   // Dismissible notice state
   const [noticeDismissed, setNoticeDismissed] = useState(true);
@@ -157,81 +148,6 @@ export default function Settings() {
             Dismiss
           </button>
         </div>
-      )}
-
-      {/* Account Info & Sign Out / Delete Account */}
-      {user && (
-        <section className="space-y-4">
-          <div className="border-b border-divider pb-2 flex items-center justify-between">
-            <div>
-              <h2 className="section-heading">Active Account</h2>
-              <p className="text-xs text-muted mt-0.5">
-                Current profile: <strong className="text-text font-medium">{currentProfile}</strong> ({user.email})
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => signOut()}
-                className="btn text-xs py-1"
-              >
-                <LogOut size={13} strokeWidth={1.5} />
-                Sign out
-              </button>
-              <button
-                onClick={() => setDeleteAccountModalOpen(true)}
-                className="btn btn-danger text-xs py-1"
-                title="Permanently delete this account profile"
-              >
-                <Trash2 size={13} strokeWidth={1.5} />
-                Delete Account
-              </button>
-            </div>
-          </div>
-
-          {/* Change Portfolio Password */}
-          <div className="p-3 bg-surface border border-divider rounded space-y-2">
-            <p className="text-xs font-medium text-text">Portfolio Password</p>
-            <p className="text-[11px] text-muted">
-              Set or change the individual password for this portfolio. No character length or complexity restrictions.
-            </p>
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="password"
-                placeholder="New password..."
-                value={newPasswordInput}
-                onChange={(e) => setNewPasswordInput(e.target.value)}
-                className="input text-xs max-w-xs"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!newPasswordInput) return;
-                  setPasswordErrorMsg(null);
-                  setPasswordSavedMsg(false);
-                  const res = await changePassword(newPasswordInput);
-                  if (res.success) {
-                    setPasswordSavedMsg(true);
-                    setNewPasswordInput('');
-                    setTimeout(() => setPasswordSavedMsg(false), 3000);
-                  } else {
-                    setPasswordErrorMsg(res.error || 'Failed to update password.');
-                  }
-                }}
-                className="btn text-xs py-1.5"
-              >
-                Save Password
-              </button>
-              {passwordSavedMsg && (
-                <span className="text-xs text-positive flex items-center gap-1 font-medium">
-                  <Check size={13} strokeWidth={2} /> Password updated
-                </span>
-              )}
-              {passwordErrorMsg && (
-                <span className="text-xs text-negative">{passwordErrorMsg}</span>
-              )}
-            </div>
-          </div>
-        </section>
       )}
 
       {/* Target Allocations Form */}
@@ -389,7 +305,7 @@ export default function Settings() {
             Are you sure you want to restore data from <strong className="font-semibold">{importFileName}</strong>?
           </p>
           <div className="p-3 bg-[#fdf2f1] border border-[#f5c7c2] rounded text-xs text-negative leading-relaxed">
-            <strong>Warning:</strong> This action will permanently delete all current investments, transactions, and settings in your local database and replace them with the backup data.
+            <strong>Warning:</strong> This action will permanently delete all current investments, transactions, and settings in your database and replace them with the backup data.
           </div>
           <div className="flex gap-2 justify-end pt-2">
             <button
@@ -409,47 +325,6 @@ export default function Settings() {
           </div>
         </div>
       </Modal>
-
-      {/* Confirmation Modal for Delete Account */}
-      <Modal
-        open={deleteAccountModalOpen}
-        onClose={() => setDeleteAccountModalOpen(false)}
-        title="Delete Account Profile"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-text leading-relaxed">
-            Are you sure you want to permanently delete the <strong className="font-semibold">{currentProfile}</strong> account?
-          </p>
-          <div className="p-3 bg-[#fdf2f1] border border-[#f5c7c2] rounded text-xs text-negative leading-relaxed">
-            <strong>Permanent Action:</strong> All investments, transactions, and settings belonging to <strong>{currentProfile}</strong> will be permanently wiped from the database.
-          </div>
-          <div className="flex gap-2 justify-end pt-2">
-            <button
-              className="btn"
-              onClick={() => setDeleteAccountModalOpen(false)}
-              disabled={deletingAccount}
-            >
-              Cancel
-            </button>
-            <button
-              className="btn btn-danger"
-              disabled={deletingAccount}
-              onClick={async () => {
-                setDeletingAccount(true);
-                try {
-                  await deleteCurrentAccount();
-                } catch (err: unknown) {
-                  alert(err instanceof Error ? err.message : 'Failed to delete account');
-                  setDeletingAccount(false);
-                }
-              }}
-            >
-              {deletingAccount ? 'Deleting...' : 'Delete Account Permanently'}
-            </button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }
-

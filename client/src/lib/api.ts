@@ -52,36 +52,6 @@ export class ApiError extends Error {
 export const checkHealthApi = () =>
   request<{ status: string; db?: string; message?: string; error?: string }>('/health');
 
-// Auth
-export const loginApi = (username: string, password: string) =>
-  request<{ success: boolean; user: { id: string; username: string } }>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
-
-export const registerApi = (username: string, password: string) =>
-  request<{ success: boolean; user: { id: string; username: string } }>('/auth/register', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
-
-export const changePasswordApi = (newPassword: string) =>
-  request<{ success: boolean; message: string }>('/auth/change-password', {
-    method: 'POST',
-    body: JSON.stringify({ newPassword }),
-  });
-
-// Profiles
-export interface ProfileAccount {
-  id: string;
-  name: string;
-}
-export const getProfiles = () => request<ProfileAccount[]>('/profiles');
-export const createProfile = (name: string) =>
-  request<ProfileAccount>('/profiles', { method: 'POST', body: JSON.stringify({ name }) });
-export const deleteProfile = (id: string) =>
-  request<{ success: boolean; message: string }>(`/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
-
 // Dashboard
 export const getDashboard = () => request<import('../types').DashboardData>('/dashboard');
 export const getPortfolioHistory = (range: string) => request<import('../types').PortfolioPoint[]>(`/portfolio/history?range=${range}`);
@@ -114,8 +84,6 @@ export const deleteTransaction = (id: number) =>
 export const getSettings = () => request<import('../types').Settings>('/settings');
 export const updateSettings = (data: import('../types').Settings) =>
   request<import('../types').Settings>('/settings', { method: 'PUT', body: JSON.stringify(data) });
-export const deleteAccount = () =>
-  request<{ success: boolean; message: string }>('/settings/account', { method: 'DELETE' });
 
 // Export / Import
 export const exportJSON = () => window.open('/api/export/json', '_blank');
