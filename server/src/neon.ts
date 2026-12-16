@@ -16,10 +16,24 @@ export class MissingDatabaseUrlError extends Error {
 }
 
 let cachedUrl = '';
+let cachedKey = '';
+let cachedHost = '';
 let cachedSql: NeonQueryFunction<false, false> | null = null;
 let schemaReadyPromise: Promise<void> | null = null;
 
-function resolveDatabaseUrl(): string {
+function sanitizeUrlValue(raw: string): string {
+  return raw.trim().replace(/^psql\s+['"]?|['"]$/g, '').replace(/^['"]|['"]$/g, '').trim();
+}
+
+function parsePgHost(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname || 'unknown-host';
+  } catch {
+    return 'invalid-url';
+  }
+}
+
+function resolveDatabaseConfig(): { url: string; key: string; host: string } {
   if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL && !process.env.NEON_DATABASE_URL) {
     if (typeof process.loadEnvFile === 'function') {
       try {
@@ -32,56 +46,83 @@ function resolveDatabaseUrl(): string {
 
   const candidateKeys = [
     'DATABASE_URL',
-    'POSTGRES_URL',
     'NEON_DATABASE_URL',
-    'POSTGRES_PRISMA_URL',
     'DATABASE_URL_UNPOOLED',
+    'POSTGRES_URL',
+    'POSTGRES_PRISMA_URL',
     'POSTGRES_URL_NON_POOLING',
     'STORAGE_DATABASE_URL',
     'STORAGE_POSTGRES_URL',
   ];
 
-  let rawUrl = '';
+  const found: { key: string; url: string; host: string }[] = [];
+
   for (const key of candidateKeys) {
-    const val = process.env[key]?.trim();
-    if (val) {
-      rawUrl = val;
-      break;
+    const val = process.env[key];
+    if (!val) continue;
+    const cleaned = sanitizeUrlValue(val);
+    if (cleaned) {
+      found.push({ key, url: cleaned, host: parsePgHost(cleaned) });
     }
   }
 
-  if (!rawUrl) {
-    for (const [key, val] of Object.entries(process.env)) {
-      if (!val) continue;
-      if (/(?:_DATABASE_URL|_POSTGRES_URL|^POSTGRES_.*_URL)$/i.test(key)) {
-        const cleaned = val.trim().replace(/^['"]|['"]$/g, '');
-        if (/^postgres(?:ql)?:\/\//i.test(cleaned)) {
-          rawUrl = cleaned;
-          break;
-        }
+  for (const [key, val] of Object.entries(process.env)) {
+    if (!val || found.some(f => f.key === key)) continue;
+    if (/(?:_DATABASE_URL|_POSTGRES_URL|^POSTGRES_.*_URL|^NEON_.*_URL)$/i.test(key)) {
+      const cleaned = sanitizeUrlValue(val);
+      if (/^postgres(?:ql)?:\/\//i.test(cleaned)) {
+        found.push({ key, url: cleaned, host: parsePgHost(cleaned) });
       }
     }
   }
 
-  const url = rawUrl.replace(/^psql\s+['"]?|['"]$/g, '').trim();
-
-  if (!url) {
+  if (found.length === 0) {
     throw new MissingDatabaseUrlError();
   }
-  return url;
+
+  // Prefer a Neon host if multiple Postgres env vars are present
+  const preferred = found.find(f => f.host.includes('neon.tech')) ?? found[0];
+  return preferred;
 }
 
 /**
  * Returns the cached Neon HTTP SQL query function for the current connection string.
  */
 export function getSql(): NeonQueryFunction<false, false> {
-  const url = resolveDatabaseUrl();
+  const { url, key, host } = resolveDatabaseConfig();
   if (!cachedSql || cachedUrl !== url) {
     cachedUrl = url;
+    cachedKey = key;
+    cachedHost = host;
     cachedSql = neon(url);
     schemaReadyPromise = null;
   }
   return cachedSql;
+}
+
+export function getDbDebugContext(): { key: string; host: string } {
+  try {
+    const cfg = resolveDatabaseConfig();
+    return { key: cfg.key, host: cfg.host };
+  } catch {
+    return { key: cachedKey || 'none', host: cachedHost || 'none' };
+  }
+}
+
+export function formatDbErrorDetail(err: unknown): string {
+  const ctx = getDbDebugContext();
+  const obj = typeof err === 'object' && err !== null ? (err as Record<string, any>) : null;
+  const msg = obj?.message ? String(obj.message) : String(err ?? 'Unknown error');
+  const src = obj?.sourceError;
+  const cause = src?.cause ?? obj?.cause;
+  const causePart = cause
+    ? ` | cause: ${cause.code ? `[${cause.code}] ` : ''}${cause.message || String(cause)}`
+    : src?.message && src.message !== msg
+    ? ` | source: ${src.message}`
+    : '';
+  // Redact any embedded credentials in URLs if ever echoed in an error message
+  const safeMsg = `${msg}${causePart}`.replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgresql://***@');
+  return `${ctx.key} @ ${ctx.host} -> ${safeMsg}`;
 }
 
 export const SCHEMA_STATEMENTS = [

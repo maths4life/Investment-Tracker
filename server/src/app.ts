@@ -9,7 +9,7 @@ import exportImportRouter from './routes/exportImport.js';
 import profilesRouter from './routes/profiles.js';
 import authRouter from './routes/auth.js';
 import { authMiddleware } from './middleware/auth.js';
-import { getReadySql, isDbConnectivityError, MissingDatabaseUrlError } from './neon.js';
+import { formatDbErrorDetail, getReadySql, isDbConnectivityError, MissingDatabaseUrlError } from './neon.js';
 
 if (typeof process.loadEnvFile === 'function') {
   try {
@@ -33,13 +33,15 @@ app.get('/api/health', async (_req, res) => {
     res.json({ status: 'ok', db: 'connected', provider: 'neon' });
   } catch (err) {
     if (isDbConnectivityError(err)) {
+      const detail = formatDbErrorDetail(err);
       res.status(503).json({
         status: 'degraded',
         error: 'Database connection failed',
         message:
           err instanceof MissingDatabaseUrlError
             ? err.message
-            : 'Unable to reach your Neon PostgreSQL database. Check your DATABASE_URL and network connection.',
+            : `Unable to reach Neon PostgreSQL (${detail}).`,
+        detail,
       });
       return;
     }
@@ -68,12 +70,14 @@ app.use('/api/import', exportImportRouter);
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('[API Error]:', err);
   if (isDbConnectivityError(err)) {
+    const detail = formatDbErrorDetail(err);
     res.status(503).json({
       error: 'Database connection failed',
       message:
         err instanceof MissingDatabaseUrlError
           ? err.message
-          : 'Unable to reach your Neon PostgreSQL database. Check your DATABASE_URL and network connection.',
+          : `Unable to reach Neon PostgreSQL (${detail}).`,
+      detail,
     });
     return;
   }
