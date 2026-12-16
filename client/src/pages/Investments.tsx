@@ -1,13 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, MoreHorizontal, Trash2, ChevronDown, FileSpreadsheet } from 'lucide-react';
+import { Plus, MoreHorizontal, Trash2, ChevronDown, FileSpreadsheet, AlertCircle } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { getInvestments, createInvestment, deleteInvestment } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import Modal from '../components/Modal';
-import ExcelImportModal from '../components/ExcelImportModal';
-import { formatINR, formatReturn, formatXIRR, formatDate, plClass, returnClass } from '../lib/format';
+import { formatINR, formatPL, formatReturn, formatXIRR, formatDate, plClass, returnClass } from '../lib/format';
 import { CATEGORIES, type Category, type InvestmentWithMetrics } from '../types';
+
+const ExcelImportModal = lazy(() => import('../components/ExcelImportModal'));
 
 type SortKey = 'name' | 'currentValue' | 'profitLoss' | 'returnPct' | 'lastUpdated';
 
@@ -24,6 +25,7 @@ export default function Investments() {
   const [excelOpen, setExcelOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<InvestmentWithMetrics | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     setSearch(searchParams.get('q') ?? '');
@@ -69,12 +71,14 @@ export default function Investments() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setActionError(null);
     try {
       await deleteInvestment(deleteTarget.id);
       setDeleteTarget(null);
       refetch();
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : 'Delete failed');
+      setActionError(e instanceof Error ? e.message : 'Delete failed');
+      setDeleteTarget(null);
     } finally {
       setDeleting(false);
     }
@@ -100,6 +104,19 @@ export default function Investments() {
           </button>
         </div>
       </div>
+
+      {/* Action Error */}
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-negative text-xs flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle size={14} />
+            {actionError}
+          </span>
+          <button type="button" onClick={() => setActionError(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex gap-2 flex-wrap">
@@ -151,7 +168,7 @@ export default function Investments() {
                   <td className="text-right tabular-nums font-medium">{formatINR(inv.currentValue)}</td>
                   <td className="text-right tabular-nums text-muted">{formatINR(inv.totalAdded)}</td>
                   <td className={`text-right tabular-nums ${plClass(inv.profitLoss)}`}>
-                    {inv.profitLoss >= 0 ? '+' : '−'}{formatINR(Math.abs(inv.profitLoss))}
+                    {formatPL(inv.profitLoss)}
                   </td>
                   <td className={`text-right tabular-nums ${returnClass(inv.returnPct)}`}>
                     {formatReturn(inv.returnPct)}
@@ -229,11 +246,15 @@ export default function Investments() {
         </div>
       </Modal>
 
-      <ExcelImportModal
-        open={excelOpen}
-        onClose={() => setExcelOpen(false)}
-        onImported={refetch}
-      />
+      {excelOpen && (
+        <Suspense fallback={null}>
+          <ExcelImportModal
+            open={excelOpen}
+            onClose={() => setExcelOpen(false)}
+            onImported={refetch}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -252,6 +273,15 @@ function AddInvestmentModal({ open, onClose, onCreated }: AddInvestmentModalProp
   const [customCategory, setCustomCategory] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setName('');
+      setCategory('Mutual Funds');
+      setCustomCategory('');
+      setError('');
+    }
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

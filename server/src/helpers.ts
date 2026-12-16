@@ -120,6 +120,19 @@ export async function getInvestmentWithMetrics(
     holdings = computeStockHoldings(txs, priceMap);
   }
 
+  return {
+    ...buildInvestmentSummary(inv, txs, today, metrics),
+    holdings,
+  };
+}
+
+export function buildInvestmentSummary(
+  inv: InvestmentRow,
+  txs: TxRow[],
+  today: Date = new Date(),
+  precomputedMetrics?: ReturnType<typeof computeMetrics>
+) {
+  const metrics = precomputedMetrics ?? computeMetrics(txs, today);
   const lastUpdated =
     txs
       .filter(t => t.type === 'value_update')
@@ -129,11 +142,34 @@ export async function getInvestmentWithMetrics(
   return {
     ...inv,
     ...metrics,
-    holdings,
     lastUpdated,
     updateDue: metrics.currentValue > 0 && (daysSince === null || daysSince > 30),
     daysSinceUpdate: daysSince !== null ? Math.floor(daysSince) : null,
   };
+}
+
+export function resolveRangeFromDate(
+  range: string,
+  earliestDate: string,
+  today: Date = new Date()
+): string {
+  let fromDate: string;
+  if (range === '1M') {
+    const d = new Date(today);
+    d.setMonth(d.getMonth() - 1);
+    fromDate = d.toISOString().slice(0, 10);
+  } else if (range === '6M') {
+    const d = new Date(today);
+    d.setMonth(d.getMonth() - 6);
+    fromDate = d.toISOString().slice(0, 10);
+  } else if (range === '1Y') {
+    const d = new Date(today);
+    d.setFullYear(d.getFullYear() - 1);
+    fromDate = d.toISOString().slice(0, 10);
+  } else {
+    fromDate = earliestDate;
+  }
+  return fromDate < earliestDate ? earliestDate : fromDate;
 }
 
 export async function getAllTxsForInvestment(

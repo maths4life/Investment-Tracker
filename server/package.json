@@ -7,7 +7,6 @@
     "start": "tsx src/index.ts",
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "seed": "node --experimental-sqlite node_modules/tsx/dist/cli.mjs src/seed.ts",
     "test": "vitest run"
   },
   "dependencies": {

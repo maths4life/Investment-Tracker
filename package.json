@@ -11,7 +11,6 @@
     "start": "npm start --workspace=server",
     "setup": "npm install",
     "dev": "concurrently --names \"server,client\" --prefix-colors \"cyan,magenta\" \"npm run dev --workspace=server\" \"npm run dev --workspace=client\"",
-    "seed": "npm run seed --workspace=server",
     "test": "npm test --workspace=server"
   },
   "devDependencies": {

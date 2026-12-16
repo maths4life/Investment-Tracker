@@ -1,25 +1,17 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import { getReadySql } from '../neon.js';
 import {
+  buildInvestmentSummary,
   getInvestmentWithMetrics,
   getAllTxsForInvestment,
   getAllTxsForUser,
   normalizeInvestmentRow,
+  resolveRangeFromDate,
 } from '../helpers.js';
-import { computeMetrics, computeInvestmentHistory, daysSinceLastValueUpdate } from '../calculations.js';
+import { computeInvestmentHistory } from '../calculations.js';
+import { CreateInvestmentSchema, UpdateInvestmentSchema } from '../validators.js';
 
 const router = Router();
-
-const CreateInvestmentSchema = z.object({
-  name: z.string().min(1).max(200),
-  category: z.string().trim().min(1).max(60),
-});
-
-const UpdateInvestmentSchema = z.object({
-  name: z.string().min(1).max(200).optional(),
-  category: z.string().trim().min(1).max(60).optional(),
-});
 
 // GET /api/investments
 router.get('/', async (req, res, next) => {
@@ -40,18 +32,7 @@ router.get('/', async (req, res, next) => {
     const today = new Date();
     const investments = rows.map(raw => {
       const inv = normalizeInvestmentRow(raw);
-      const txs = txByInv.get(inv.id) ?? [];
-      const metrics = computeMetrics(txs, today);
-      const valueUpdates = txs.filter(t => t.type === 'value_update');
-      const lastUpdated =
-        valueUpdates.sort((a, b) => b.date.localeCompare(a.date))[0]?.date ?? null;
-      const days = daysSinceLastValueUpdate(txs, today);
-      return {
-        ...inv,
-        ...metrics,
-        lastUpdated,
-        updateDue: metrics.currentValue > 0 && (days === null || days > 30),
-      };
+      return buildInvestmentSummary(inv, txByInv.get(inv.id) ?? [], today);
     });
 
     res.json(investments);
@@ -202,22 +183,7 @@ router.get('/:id/history', async (req, res, next) => {
     const range = (req.query.range as string) || 'ALL';
     const today = new Date();
     const toDate = today.toISOString().slice(0, 10);
-    let fromDate: string;
-    if (range === '1M') {
-      const d = new Date(today);
-      d.setMonth(d.getMonth() - 1);
-      fromDate = d.toISOString().slice(0, 10);
-    } else if (range === '6M') {
-      const d = new Date(today);
-      d.setMonth(d.getMonth() - 6);
-      fromDate = d.toISOString().slice(0, 10);
-    } else if (range === '1Y') {
-      const d = new Date(today);
-      d.setFullYear(d.getFullYear() - 1);
-      fromDate = d.toISOString().slice(0, 10);
-    } else {
-      fromDate = txs[0].date;
-    }
+    const fromDate = resolveRangeFromDate(range, txs[0].date, today);
 
     const history = computeInvestmentHistory(txs, fromDate, toDate);
     res.json(history);

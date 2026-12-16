@@ -3,14 +3,8 @@
 const BASE = '/api';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const currentProfile =
-    localStorage.getItem('auth_username') ||
-    localStorage.getItem('app_current_profile') ||
-    'default-profile';
-
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'x-user-id': currentProfile,
     ...(options?.headers as Record<string, string>),
   };
 

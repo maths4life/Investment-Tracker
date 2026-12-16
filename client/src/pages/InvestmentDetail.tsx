@@ -1,13 +1,12 @@
-import { useState, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Plus, Minus, RefreshCw, Edit2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Minus, RefreshCw, Edit2, Trash2, AlertCircle } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { useTheme } from '../context/ThemeContext';
 import { getInvestment, getTransactions, getInvestmentHistory, createTransaction, updateTransaction, deleteTransaction } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import Modal from '../components/Modal';
-import { formatINR, formatReturn, formatXIRR, formatDate, formatPL, plClass, returnClass } from '../lib/format';
-import { today } from '../lib/format';
+import { formatINR, formatCompact, formatReturn, formatXIRR, formatDate, formatPL, plClass, returnClass, today } from '../lib/format';
 import type { InvestmentDetail, Transaction, PortfolioPoint } from '../types';
 
 type ModalMode = 'add' | 'withdraw' | 'value_update' | 'edit' | null;
@@ -18,23 +17,34 @@ export default function InvestmentDetail() {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const invId = parseInt(id ?? '', 10);
+  const validId = Number.isFinite(invId) && invId > 0;
 
   const { data: inv, loading, error, refetch: refetchInv } = useApi<InvestmentDetail>(
-    useCallback(() => getInvestment(invId), [invId])
+    useCallback(
+      () => (validId ? getInvestment(invId) : Promise.reject(new Error('Invalid investment id'))),
+      [invId, validId]
+    )
   );
   const { data: txs, loading: txsLoading, refetch: refetchTxs } = useApi<Transaction[]>(
-    useCallback(() => getTransactions(invId), [invId])
+    useCallback(
+      () => (validId ? getTransactions(invId) : Promise.resolve([])),
+      [invId, validId]
+    )
   );
 
   const [range, setRange] = useState('ALL');
   const { data: history, loading: histLoading } = useApi<PortfolioPoint[]>(
-    useCallback(() => getInvestmentHistory(invId, range), [invId, range])
+    useCallback(
+      () => (validId ? getInvestmentHistory(invId, range) : Promise.resolve([])),
+      [invId, range, validId]
+    )
   );
 
   const [modal, setModal] = useState<ModalMode>(null);
   const [editTx, setEditTx] = useState<Transaction | null>(null);
   const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Filters
   const [filterType, setFilterType] = useState('');
@@ -48,12 +58,14 @@ export default function InvestmentDetail() {
   const handleDelete = async () => {
     if (!deleteTx) return;
     setDeleting(true);
+    setActionError(null);
     try {
       await deleteTransaction(deleteTx.id);
       setDeleteTx(null);
       refetch();
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : 'Delete failed');
+      setActionError(e instanceof Error ? e.message : 'Delete failed');
+      setDeleteTx(null);
     } finally {
       setDeleting(false);
     }
@@ -87,6 +99,18 @@ export default function InvestmentDetail() {
         <ArrowLeft size={14} strokeWidth={1.5} />
         Investments
       </Link>
+
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-negative text-xs flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle size={14} />
+            {actionError}
+          </span>
+          <button type="button" onClick={() => setActionError(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* ─── Header ────────────────────────────────────────────────────── */}
       <section>
@@ -134,12 +158,15 @@ export default function InvestmentDetail() {
       <section>
         <div className="flex items-center justify-between mb-3">
           <h2 className="section-heading">Value over time</h2>
-          <div className="flex gap-1">
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-fill">
             {RANGES.map(r => (
               <button
                 key={r}
+                type="button"
                 onClick={() => setRange(r)}
-                className={`text-xs px-2 py-1 rounded ${range === r ? 'bg-text text-white' : 'text-muted hover:bg-fill'}`}
+                className={`text-xs px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  range === r ? 'bg-surface text-text shadow-sm' : 'text-muted hover:text-text'
+                }`}
               >
                 {r}
               </button>
@@ -151,12 +178,12 @@ export default function InvestmentDetail() {
         ) : histData.length === 0 ? (
           <div className="h-32 flex items-center justify-center text-muted text-sm">No data</div>
         ) : (
-          <ResponsiveContainer width="100%" height={160}>
+          <ResponsiveContainer width="100%" height={180}>
             <LineChart data={histData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#1F1F23' : '#E5E7EB'} vertical={false} />
               <XAxis dataKey="date" tick={{ fontSize: 11, fill: isDark ? '#9CA3AF' : '#6B7280' }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
               <YAxis tick={{ fontSize: 11, fill: isDark ? '#9CA3AF' : '#6B7280' }} tickLine={false} axisLine={false} width={72}
-                tickFormatter={v => { const p = v * 100; if (Math.abs(p) >= 10_000_000) return `₹${(p/10_000_000).toFixed(1)}Cr`; if (Math.abs(p) >= 100_000) return `₹${(p/100_000).toFixed(0)}L`; return `₹${(p/1000).toFixed(0)}K`; }} />
+                tickFormatter={v => formatCompact(Number(v) * 100)} />
               <Tooltip content={({ active, payload, label }) => {
                 if (!active || !payload?.length) return null;
                 return (
@@ -376,10 +403,18 @@ function TxModal({ open, mode, investmentId, isStocks, initialTx, onClose, onSav
     }
   };
 
-  // Reset on open
-  const handleOpen = () => {
+  useEffect(() => {
     if (!open) return;
-    if (!isEdit) {
+    if (isEdit && initialTx) {
+      setDate(initialTx.date);
+      setAmountStr((initialTx.amount / 100).toFixed(2));
+      setNote(initialTx.note ?? '');
+      setStockName(initialTx.stock_name ?? '');
+      setSharesStr(initialTx.shares ? String(initialTx.shares) : '');
+      setPriceStr(
+        initialTx.price_per_share ? (initialTx.price_per_share / 100).toFixed(2) : ''
+      );
+    } else {
       setDate(today());
       setAmountStr('');
       setNote('');
@@ -388,7 +423,7 @@ function TxModal({ open, mode, investmentId, isStocks, initialTx, onClose, onSav
       setPriceStr('');
     }
     setError('');
-  };
+  }, [open, isEdit, initialTx]);
 
   const title = isEdit ? 'Edit transaction' : {
     add: 'Add money', withdraw: 'Withdraw', value_update: 'Update value',

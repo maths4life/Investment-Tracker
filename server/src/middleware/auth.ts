@@ -1,6 +1,7 @@
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 
-// Extend express request to include user_id
+export const DEFAULT_USER_ID = 'default-profile';
+
 declare global {
   namespace Express {
     interface Request {
@@ -9,24 +10,11 @@ declare global {
   }
 }
 
+/**
+ * Assigns the single-portfolio user scope to every API request.
+ * Prevents unauthenticated header spoofing across browsers.
+ */
 export function authMiddleware(req: Request, _res: Response, next: NextFunction) {
-  // Extract account identifier from header (x-user-id or Authorization bearer)
-  const headerUserId = req.headers['x-user-id'] as string;
-  const authHeader = req.headers.authorization;
-
-  let userId = 'default-profile';
-
-  if (headerUserId && headerUserId.trim()) {
-    userId = headerUserId.trim();
-  } else if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token) {
-      // In master-key profile mode, token can be profile name or token
-      userId = token;
-    }
-  }
-
-  req.userId = userId;
+  req.userId = DEFAULT_USER_ID;
   next();
 }
-

@@ -6,8 +6,24 @@ import {
   normalizeInvestmentRow,
   normalizeTxRow,
 } from '../helpers.js';
+import {
+  DATE_REGEX,
+  EXPENSE_FREQUENCIES,
+  TX_TYPES,
+  optionalPositivePaiseSchema,
+  positivePaiseSchema,
+} from '../validators.js';
 
 const router = Router();
+
+/**
+ * Escapes CSV cell values and neutralizes leading spreadsheet formula characters (=, +, -, @, \t, \r).
+ */
+export function escapeCsvCell(value: unknown): string {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
 
 // GET /api/export/json
 router.get('/json', async (req, res, next) => {
@@ -93,7 +109,7 @@ router.get('/csv', async (req, res, next) => {
       'price_per_share',
       'created_at',
     ];
-    const rows = transactions.map((t: Record<string, any>) => [
+    const rows = transactions.map((t: Record<string, unknown>) => [
       Number(t.id),
       String(t.investment_name || ''),
       String(t.category || ''),
@@ -109,7 +125,7 @@ router.get('/csv', async (req, res, next) => {
     ]);
 
     const csv = [headers, ...rows]
-      .map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+      .map(row => row.map(cell => escapeCsvCell(cell)).join(','))
       .join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
@@ -123,14 +139,14 @@ router.get('/csv', async (req, res, next) => {
   }
 });
 
-// Schema for JSON import
+// Schema for JSON import (strict validation prior to wiping existing data)
 const ImportSchema = z.object({
   version: z.number(),
   investments: z.array(
     z.object({
       id: z.number().optional(),
-      name: z.string(),
-      category: z.string(),
+      name: z.string().trim().min(1).max(200),
+      category: z.string().trim().min(1).max(60),
       created_at: z.string().optional(),
     })
   ),
@@ -138,23 +154,25 @@ const ImportSchema = z.object({
     z.object({
       id: z.number().optional(),
       investment_id: z.number(),
-      type: z.string(),
-      date: z.string(),
-      amount: z.number(),
-      note: z.string().nullable().optional(),
-      stock_name: z.string().nullable().optional(),
-      shares: z.number().nullable().optional(),
-      price_per_share: z.number().nullable().optional(),
+      type: z.enum(TX_TYPES),
+      date: z.string().regex(DATE_REGEX),
+      amount: positivePaiseSchema,
+      note: z.string().max(500).nullable().optional(),
+      stock_name: z.string().max(100).nullable().optional(),
+      shares: z.number().finite().positive().nullable().optional(),
+      price_per_share: optionalPositivePaiseSchema,
       created_at: z.string().optional(),
     })
   ),
-  settings: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
+  settings: z
+    .array(z.object({ key: z.string().min(1).max(100), value: z.string().max(10000) }))
+    .optional(),
   holdingsPrices: z
     .array(
       z.object({
         investment_id: z.number(),
-        stock_name: z.string(),
-        price_per_share: z.number(),
+        stock_name: z.string().min(1).max(100),
+        price_per_share: positivePaiseSchema,
         updated_at: z.string().optional(),
       })
     )
@@ -162,14 +180,14 @@ const ImportSchema = z.object({
   expenses: z
     .array(
       z.object({
-        title: z.string(),
-        category: z.string(),
-        amount: z.number(),
-        date: z.string(),
+        title: z.string().trim().min(1).max(200),
+        category: z.string().trim().min(1).max(60),
+        amount: positivePaiseSchema,
+        date: z.string().regex(DATE_REGEX),
         is_recurring: z.boolean().optional(),
-        frequency: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).nullable().optional(),
-        end_date: z.string().nullable().optional(),
-        note: z.string().nullable().optional(),
+        frequency: z.enum(EXPENSE_FREQUENCIES).nullable().optional(),
+        end_date: z.string().regex(DATE_REGEX).nullable().optional(),
+        note: z.string().max(500).nullable().optional(),
         created_at: z.string().optional(),
       })
     )
@@ -187,9 +205,23 @@ router.post('/json', async (req, res, next) => {
     }
 
     const data = parsed.data;
+    const backupInvIds = new Set(
+      data.investments.map(i => i.id).filter((id): id is number => typeof id === 'number')
+    );
+
+    if (backupInvIds.size > 0) {
+      const invalidTx = data.transactions.find(t => !backupInvIds.has(t.investment_id));
+      if (invalidTx) {
+        res.status(400).json({
+          error: `Backup contains transaction referencing missing investment_id ${invalidTx.investment_id}`,
+        });
+        return;
+      }
+    }
+
     const sql = await getReadySql();
 
-    // Clear existing data for this profile
+    // Clear existing data for this profile after full validation succeeded
     await sql.transaction(txn => [
       txn`DELETE FROM holdings_prices WHERE user_id = ${userId}`,
       txn`DELETE FROM transactions WHERE user_id = ${userId}`,
@@ -198,7 +230,6 @@ router.post('/json', async (req, res, next) => {
       txn`DELETE FROM settings WHERE user_id = ${userId}`,
     ]);
 
-    // Re-insert investments and remap old -> new IDs safely
     const investmentIdMap = new Map<number, number>();
     for (const inv of data.investments) {
       const inserted = inv.created_at
@@ -276,7 +307,7 @@ router.post('/json', async (req, res, next) => {
           user_id, title, category, amount, date, is_recurring, frequency, end_date, note
         )
         VALUES (
-          ${userId}, ${e.title}, ${e.category}, ${Math.round(e.amount)}, ${e.date}::date,
+          ${userId}, ${e.title}, ${e.category}, ${e.amount}, ${e.date}::date,
           ${isRec}, ${freq}, ${endDt}::date, ${e.note ?? null}
         )
       `;
@@ -305,13 +336,13 @@ const ExcelImportSchema = z.object({
       z.object({
         name: z.string().trim().min(1).max(200),
         category: z.string().trim().min(1).max(60),
-        type: z.enum(['add', 'withdraw', 'value_update']),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        amount: z.number().positive(),
+        type: z.enum(TX_TYPES),
+        date: z.string().regex(DATE_REGEX),
+        amount: positivePaiseSchema,
         note: z.string().max(500).nullable().optional(),
         stock_name: z.string().max(100).nullable().optional(),
-        shares: z.number().positive().nullable().optional(),
-        price_per_share: z.number().positive().nullable().optional(),
+        shares: z.number().finite().positive().nullable().optional(),
+        price_per_share: optionalPositivePaiseSchema,
       })
     )
     .default([]),
@@ -320,11 +351,11 @@ const ExcelImportSchema = z.object({
       z.object({
         title: z.string().trim().min(1).max(200),
         category: z.string().trim().min(1).max(60).default('Other'),
-        amount: z.number().positive(),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        amount: positivePaiseSchema,
+        date: z.string().regex(DATE_REGEX),
         is_recurring: z.boolean().default(false),
-        frequency: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).nullable().optional(),
-        end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        frequency: z.enum(EXPENSE_FREQUENCIES).nullable().optional(),
+        end_date: z.string().regex(DATE_REGEX).nullable().optional(),
         note: z.string().max(500).nullable().optional(),
       })
     )
@@ -349,9 +380,8 @@ router.post('/excel', async (req, res, next) => {
 
     const sql = await getReadySql();
 
-    // Load existing investments to match by lowercase name + category
     const existingInvRows = await sql`
-      SELECT id, name, category
+      SELECT id, name
       FROM investments
       WHERE user_id = ${userId}
     `;
@@ -365,13 +395,13 @@ router.post('/excel', async (req, res, next) => {
     const txQueries = [];
 
     for (const item of assets) {
-      const lookupKey = item.name.trim().toLowerCase();
+      const lookupKey = item.name.toLowerCase();
       let investmentId = invByKey.get(lookupKey);
 
       if (!investmentId) {
         const inserted = await sql`
           INSERT INTO investments (user_id, name, category)
-          VALUES (${userId}, ${item.name.trim()}, ${item.category.trim()})
+          VALUES (${userId}, ${item.name}, ${item.category})
           RETURNING id
         `;
         investmentId = Number(inserted[0].id);
@@ -384,9 +414,9 @@ router.post('/excel', async (req, res, next) => {
           user_id, investment_id, type, date, amount, note, stock_name, shares, price_per_share
         )
         VALUES (
-          ${userId}, ${investmentId}, ${item.type}, ${item.date}::date, ${Math.round(item.amount)},
+          ${userId}, ${investmentId}, ${item.type}, ${item.date}::date, ${item.amount},
           ${item.note ?? null}, ${item.stock_name ?? null}, ${item.shares ?? null},
-          ${item.price_per_share != null ? Math.round(item.price_per_share) : null}
+          ${item.price_per_share ?? null}
         )
       `);
     }
@@ -400,7 +430,7 @@ router.post('/excel', async (req, res, next) => {
           user_id, title, category, amount, date, is_recurring, frequency, end_date, note
         )
         VALUES (
-          ${userId}, ${e.title.trim()}, ${e.category.trim()}, ${Math.round(e.amount)}, ${e.date}::date,
+          ${userId}, ${e.title}, ${e.category}, ${e.amount}, ${e.date}::date,
           ${isRec}, ${freq}, ${endDt}::date, ${e.note ?? null}
         )
       `;

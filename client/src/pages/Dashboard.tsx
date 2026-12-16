@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ResponsiveContainer,
@@ -35,7 +35,8 @@ import {
 import { useApi } from '../hooks/useApi';
 import { getDashboard, getPortfolioHistory, getInvestments } from '../lib/api';
 import { DashboardData, PortfolioPoint, InvestmentWithMetrics } from '../types';
-import ExcelImportModal from '../components/ExcelImportModal';
+
+const ExcelImportModal = lazy(() => import('../components/ExcelImportModal'));
 import {
   formatINR,
   formatCompact,
@@ -938,11 +939,15 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <ExcelImportModal
-        open={excelOpen}
-        onClose={() => setExcelOpen(false)}
-        onImported={handleRefreshAll}
-      />
+      {excelOpen && (
+        <Suspense fallback={null}>
+          <ExcelImportModal
+            open={excelOpen}
+            onClose={() => setExcelOpen(false)}
+            onImported={handleRefreshAll}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

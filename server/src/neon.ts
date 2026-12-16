@@ -1,11 +1,5 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 
-export interface StoredProfile {
-  id: string;
-  name: string;
-  password?: string;
-}
-
 export class MissingDatabaseUrlError extends Error {
   constructor() {
     super(
@@ -39,7 +33,7 @@ function resolveDatabaseConfig(): { url: string; key: string; host: string } {
       try {
         process.loadEnvFile();
       } catch {
-        // Ignore if .env is absent (e.g., production serverless environment)
+        // Ignore if .env is absent in serverless environments
       }
     }
   }
@@ -80,9 +74,7 @@ function resolveDatabaseConfig(): { url: string; key: string; host: string } {
     throw new MissingDatabaseUrlError();
   }
 
-  // Prefer a Neon host if multiple Postgres env vars are present
-  const preferred = found.find(f => f.host.includes('neon.tech')) ?? found[0];
-  return preferred;
+  return found.find(f => f.host.includes('neon.tech')) ?? found[0];
 }
 
 /**
@@ -111,16 +103,15 @@ export function getDbDebugContext(): { key: string; host: string } {
 
 export function formatDbErrorDetail(err: unknown): string {
   const ctx = getDbDebugContext();
-  const obj = typeof err === 'object' && err !== null ? (err as Record<string, any>) : null;
+  const obj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
   const msg = obj?.message ? String(obj.message) : String(err ?? 'Unknown error');
-  const src = obj?.sourceError;
-  const cause = src?.cause ?? obj?.cause;
+  const src = obj?.sourceError as Record<string, unknown> | undefined;
+  const cause = (src?.cause ?? obj?.cause) as Record<string, unknown> | undefined;
   const causePart = cause
-    ? ` | cause: ${cause.code ? `[${cause.code}] ` : ''}${cause.message || String(cause)}`
-    : src?.message && src.message !== msg
-    ? ` | source: ${src.message}`
+    ? ` | cause: ${cause.code ? `[${String(cause.code)}] ` : ''}${String(cause.message ?? cause)}`
+    : src?.message && String(src.message) !== msg
+    ? ` | source: ${String(src.message)}`
     : '';
-  // Redact any embedded credentials in URLs if ever echoed in an error message
   const safeMsg = `${msg}${causePart}`.replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgresql://***@');
   return `${ctx.key} @ ${ctx.host} -> ${safeMsg}`;
 }
@@ -253,41 +244,4 @@ export function isDbConnectivityError(err: unknown): boolean {
     serialized.includes('EAI_AGAIN') ||
     serialized.includes('Error connecting to database')
   );
-}
-
-/**
- * Reads the global profile registry stored in settings under __global__ / profiles.
- */
-export async function getGlobalProfiles(): Promise<StoredProfile[]> {
-  const sql = await getReadySql();
-  const rows = await sql`
-    SELECT value
-    FROM settings
-    WHERE user_id = '__global__' AND key = 'profiles'
-    LIMIT 1
-  `;
-
-  const raw = rows[0]?.value as string | undefined;
-  if (!raw) return [];
-
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Saves the global profile registry stored in settings under __global__ / profiles.
- */
-export async function saveGlobalProfiles(profiles: StoredProfile[]): Promise<void> {
-  const sql = await getReadySql();
-  const serialized = JSON.stringify(profiles);
-  await sql`
-    INSERT INTO settings (user_id, key, value)
-    VALUES ('__global__', 'profiles', ${serialized})
-    ON CONFLICT (user_id, key)
-    DO UPDATE SET value = EXCLUDED.value
-  `;
 }

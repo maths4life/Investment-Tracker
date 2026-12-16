@@ -1,11 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Download, Upload, Info, Check, AlertCircle, FileSpreadsheet } from 'lucide-react';
 import { getSettings, updateSettings, exportJSON, exportCSV, importJSON } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import { CATEGORIES } from '../types';
 import type { Settings as SettingsType } from '../types';
 import Modal from '../components/Modal';
-import ExcelImportModal from '../components/ExcelImportModal';
+
+const ExcelImportModal = lazy(() => import('../components/ExcelImportModal'));
 
 export default function Settings() {
   const { data: settings, loading, refetch } = useApi<SettingsType>(getSettings);
@@ -17,14 +18,23 @@ export default function Settings() {
   // Dismissible notice state
   const [noticeDismissed, setNoticeDismissed] = useState(true);
 
-  // Import state
+  // Import & error state
   const [importConfirmOpen, setImportConfirmOpen] = useState(false);
-  const [importFileContent, setImportFileContent] = useState<string | null>(null);
+  const [importBackupData, setImportBackupData] = useState<unknown>(null);
   const [importFileName, setImportFileName] = useState('');
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [allocError, setAllocError] = useState<string | null>(null);
   const [excelOpen, setExcelOpen] = useState(false);
+
+  const allocationCategories = useMemo(() => {
+    const keys = new Set<string>(CATEGORIES);
+    for (const k of Object.keys(allocations)) {
+      if (k.trim()) keys.add(k);
+    }
+    return Array.from(keys);
+  }, [allocations]);
 
   useEffect(() => {
     if (settings) {
@@ -42,8 +52,12 @@ export default function Settings() {
 
   const handleDismissNotice = async () => {
     setNoticeDismissed(true);
-    await updateSettings({ first_run_dismissed: 'true' });
-    refetch();
+    try {
+      await updateSettings({ first_run_dismissed: 'true' });
+      refetch();
+    } catch {
+      // Keep UI dismissed cleanly even if network call fails
+    }
   };
 
   const handleAllocationChange = (cat: string, val: string) => {
@@ -60,6 +74,7 @@ export default function Settings() {
   const handleSaveAllocations = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingAlloc(true);
+    setAllocError(null);
     try {
       await updateSettings({
         target_allocation: JSON.stringify(allocations),
@@ -68,7 +83,7 @@ export default function Settings() {
       refetch();
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to save settings');
+      setAllocError(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
       setSavingAlloc(false);
     }
@@ -89,7 +104,7 @@ export default function Settings() {
           setImportError('Invalid backup file: Missing required investments or transactions keys.');
           return;
         }
-        setImportFileContent(content);
+        setImportBackupData(parsed);
         setImportFileName(file.name);
         setImportConfirmOpen(true);
       } catch {
@@ -97,19 +112,17 @@ export default function Settings() {
       }
     };
     reader.readAsText(file);
-    // Reset file input value so user can pick the same file again if desired
     e.target.value = '';
   };
 
   const executeImport = async () => {
-    if (!importFileContent) return;
+    if (!importBackupData) return;
     setImporting(true);
     setImportError(null);
     try {
-      const parsed = JSON.parse(importFileContent);
-      const res = await importJSON(parsed);
+      const res = await importJSON(importBackupData);
       setImportConfirmOpen(false);
-      setImportFileContent(null);
+      setImportBackupData(null);
       setImportSuccess(`Import completed successfully: Restored ${res.invested} investments and ${res.transactions} transactions.`);
       refetch();
     } catch (err: unknown) {
@@ -162,8 +175,14 @@ export default function Settings() {
         </div>
 
         <form onSubmit={handleSaveAllocations} className="space-y-3">
+          {allocError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-negative text-xs rounded-lg flex items-center gap-2">
+              <AlertCircle size={14} strokeWidth={1.5} className="shrink-0" />
+              <span>{allocError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {CATEGORIES.map(category => (
+            {allocationCategories.map(category => (
               <div key={category} className="flex items-center justify-between gap-2 p-2.5 border border-divider rounded-lg bg-surface">
                 <span className="text-xs font-medium text-text">{category}</span>
                 <div className="flex items-center gap-1.5 w-24">
@@ -317,7 +336,7 @@ export default function Settings() {
       {/* Confirmation Modal for Import */}
       <Modal
         open={importConfirmOpen}
-        onClose={() => { setImportConfirmOpen(false); setImportFileContent(null); }}
+        onClose={() => { setImportConfirmOpen(false); setImportBackupData(null); }}
         title="Confirm Database Replace"
       >
         <div className="space-y-4">
@@ -330,7 +349,7 @@ export default function Settings() {
           <div className="flex gap-2 justify-end pt-2">
             <button
               className="btn"
-              onClick={() => { setImportConfirmOpen(false); setImportFileContent(null); }}
+              onClick={() => { setImportConfirmOpen(false); setImportBackupData(null); }}
               disabled={importing}
             >
               Cancel
@@ -346,11 +365,15 @@ export default function Settings() {
         </div>
       </Modal>
 
-      <ExcelImportModal
-        open={excelOpen}
-        onClose={() => setExcelOpen(false)}
-        onImported={() => setImportSuccess('Excel data imported successfully!')}
-      />
+      {excelOpen && (
+        <Suspense fallback={null}>
+          <ExcelImportModal
+            open={excelOpen}
+            onClose={() => setExcelOpen(false)}
+            onImported={() => setImportSuccess('Excel data imported successfully!')}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

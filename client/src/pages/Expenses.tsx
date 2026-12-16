@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -17,6 +17,7 @@ import {
   Trash2,
   FileSpreadsheet,
   TrendingDown,
+  AlertCircle,
 } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import {
@@ -26,7 +27,8 @@ import {
   deleteExpense,
 } from '../lib/api';
 import Modal from '../components/Modal';
-import ExcelImportModal from '../components/ExcelImportModal';
+
+const ExcelImportModal = lazy(() => import('../components/ExcelImportModal'));
 import {
   EXPENSE_CATEGORIES,
   type Expense,
@@ -62,6 +64,7 @@ export default function Expenses() {
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [excelOpen, setExcelOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const expenses = data?.expenses ?? [];
   const summary = data?.summary;
@@ -99,12 +102,14 @@ export default function Expenses() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setActionError(null);
     try {
       await deleteExpense(deleteTarget.id);
       setDeleteTarget(null);
       refetch();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete expense');
+      setActionError(err instanceof Error ? err.message : 'Failed to delete expense');
+      setDeleteTarget(null);
     } finally {
       setDeleting(false);
     }
@@ -157,6 +162,19 @@ export default function Expenses() {
           </button>
         </div>
       </div>
+
+      {/* Action Error */}
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-negative text-xs flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle size={14} />
+            {actionError}
+          </span>
+          <button type="button" onClick={() => setActionError(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* 4 KPI Stat Cards */}
       {summary && (
@@ -498,11 +516,15 @@ export default function Expenses() {
       </Modal>
 
       {/* Excel Importer */}
-      <ExcelImportModal
-        open={excelOpen}
-        onClose={() => setExcelOpen(false)}
-        onImported={refetch}
-      />
+      {excelOpen && (
+        <Suspense fallback={null}>
+          <ExcelImportModal
+            open={excelOpen}
+            onClose={() => setExcelOpen(false)}
+            onImported={refetch}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -537,23 +559,18 @@ function ExpenseModal({
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState('');
 
-  // Reset fields cleanly whenever modal opens with new item
-  const [prevKey, setPrevKey] = useState<string>('');
-  const key = `${open}-${initialExpense?.id ?? 'new'}`;
-  if (key !== prevKey) {
-    setPrevKey(key);
-    if (open) {
-      setTitle(initialExpense?.title ?? '');
-      setCategory(initialExpense?.category ?? 'Housing');
-      setAmountStr(initialExpense ? String(initialExpense.amount / 100) : '');
-      setDate(initialExpense?.date ?? today());
-      setIsRecurring(initialExpense?.is_recurring ?? false);
-      setFrequency(initialExpense?.frequency ?? 'monthly');
-      setEndDate(initialExpense?.end_date ?? '');
-      setNote(initialExpense?.note ?? '');
-      setErrMsg('');
-    }
-  }
+  useEffect(() => {
+    if (!open) return;
+    setTitle(initialExpense?.title ?? '');
+    setCategory(initialExpense?.category ?? 'Housing');
+    setAmountStr(initialExpense ? String(initialExpense.amount / 100) : '');
+    setDate(initialExpense?.date ?? today());
+    setIsRecurring(initialExpense?.is_recurring ?? false);
+    setFrequency(initialExpense?.frequency ?? 'monthly');
+    setEndDate(initialExpense?.end_date ?? '');
+    setNote(initialExpense?.note ?? '');
+    setErrMsg('');
+  }, [open, initialExpense]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

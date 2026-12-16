@@ -7,10 +7,13 @@ import dashboardRouter from './routes/dashboard.js';
 import expensesRouter from './routes/expenses.js';
 import settingsRouter from './routes/settings.js';
 import exportImportRouter from './routes/exportImport.js';
-import profilesRouter from './routes/profiles.js';
-import authRouter from './routes/auth.js';
 import { authMiddleware } from './middleware/auth.js';
-import { formatDbErrorDetail, getReadySql, isDbConnectivityError, MissingDatabaseUrlError } from './neon.js';
+import {
+  formatDbErrorDetail,
+  getReadySql,
+  isDbConnectivityError,
+  MissingDatabaseUrlError,
+} from './neon.js';
 
 if (typeof process.loadEnvFile === 'function') {
   try {
@@ -19,10 +22,17 @@ if (typeof process.loadEnvFile === 'function') {
 }
 
 const app = express();
+app.disable('x-powered-by');
 app.use(cors());
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '10mb' }));
 
-// Health check endpoints (root and /api/health)
+// Health check endpoints
 app.get('/', (_req, res) => {
   res.json({ status: 'ok', message: 'Investment Tracker API is live and healthy (Neon PostgreSQL)' });
 });
@@ -51,11 +61,7 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-// Public auth / profile routes
-app.use('/api/auth', authRouter);
-app.use('/api/profiles', profilesRouter);
-
-app.use(authMiddleware); // Scopes all following endpoints by userId
+app.use(authMiddleware);
 
 // API routes
 app.use('/api/investments', investmentsRouter);
@@ -70,7 +76,13 @@ app.use('/api/import', exportImportRouter);
 
 // Global error handler
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err instanceof SyntaxError && 'body' in err) {
+    res.status(400).json({ error: 'Invalid JSON request body' });
+    return;
+  }
+
   console.error('[API Error]:', err);
+
   if (isDbConnectivityError(err)) {
     const detail = formatDbErrorDetail(err);
     res.status(503).json({
@@ -83,6 +95,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
     });
     return;
   }
+
   const msg =
     typeof err === 'object' && err !== null && 'message' in err
       ? String((err as { message: unknown }).message)

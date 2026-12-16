@@ -196,48 +196,44 @@ function eachDay(from: string, to: string): string[] {
   return result;
 }
 
-function computeInvestmentDailySeries(txs: TxRow[], dates: string[], todayStr: string): number[] {
-  if (txs.length === 0) return dates.map(() => 0);
+function computeInvestmentDailySeries(txs: TxRow[], dates: string[], _todayStr: string): number[] {
+  if (txs.length === 0 || dates.length === 0) return dates.map(() => 0);
 
-  // Sort txs by date
-  const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
+  // Single O(days + txs) two-pointer sweep over ascending dates
+  const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const result: number[] = new Array(dates.length);
 
-  // Find value_updates
-  const valueUpdates = sorted.filter(t => t.type === 'value_update');
+  let txIdx = 0;
+  let runningValue = 0;
 
-  const result: number[] = [];
-  for (const date of dates) {
-    // Find the latest value_update on or before this date
-    let baseValue = 0;
-    let baseDate = '';
-    for (const vu of valueUpdates) {
-      if (vu.date <= date) {
-        baseValue = vu.amount;
-        baseDate = vu.date;
+  for (let dIdx = 0; dIdx < dates.length; dIdx++) {
+    const targetDate = dates[dIdx];
+
+    while (txIdx < sorted.length && sorted[txIdx].date <= targetDate) {
+      const currentTxDate = sorted[txIdx].date;
+      let dayAdj = 0;
+      let latestDayValueUpdate: number | null = null;
+
+      // Consume all transactions sharing currentTxDate together
+      while (txIdx < sorted.length && sorted[txIdx].date === currentTxDate) {
+        const tx = sorted[txIdx++];
+        if (tx.type === 'value_update') {
+          latestDayValueUpdate = tx.amount;
+        } else if (tx.type === 'add') {
+          dayAdj += tx.amount;
+        } else if (tx.type === 'withdraw') {
+          dayAdj -= tx.amount;
+        }
+      }
+
+      if (latestDayValueUpdate !== null) {
+        runningValue = latestDayValueUpdate;
+      } else {
+        runningValue += dayAdj;
       }
     }
 
-    if (baseDate === '') {
-      // No value update yet — use total adds - withdraws up to this date
-      let adds = 0;
-      let withdraws = 0;
-      for (const tx of sorted) {
-        if (tx.date > date) break;
-        if (tx.type === 'add') adds += tx.amount;
-        else if (tx.type === 'withdraw') withdraws += tx.amount;
-      }
-      result.push(Math.max(0, adds - withdraws));
-    } else {
-      // Carry-forward: start from base, add/subtract cash flows after base date and up to this date
-      let adj = 0;
-      for (const tx of sorted) {
-        if (tx.date <= baseDate) continue;
-        if (tx.date > date) break;
-        if (tx.type === 'add') adj += tx.amount;
-        else if (tx.type === 'withdraw') adj -= tx.amount;
-      }
-      result.push(Math.max(0, baseValue + adj));
-    }
+    result[dIdx] = Math.max(0, runningValue);
   }
 
   return result;

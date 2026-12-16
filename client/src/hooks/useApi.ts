@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 
 interface UseApiOptions<T> {
   immediate?: boolean;
@@ -14,24 +14,35 @@ export function useApi<T>(
   const [loading, setLoading] = useState(immediate);
   const [error, setError] = useState<string | null>(null);
 
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const requestIdRef = useRef(0);
+
   const run = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      const result = await fn();
-      setData(result);
+      const result = await fnRef.current();
+      if (reqId === requestIdRef.current) {
+        setData(result);
+      }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Unknown error');
+      if (reqId === requestIdRef.current) {
+        setError(e instanceof Error ? e.message : 'Unknown error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (immediate) run();
-  }, [immediate, run]);
+    if (immediate) {
+      void run();
+    }
+  }, [immediate, fn, run]);
 
   return { data, loading, error, refetch: run, setData };
 }
-

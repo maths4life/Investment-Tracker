@@ -175,6 +175,34 @@ describe('computePortfolioHistory — carry-forward', () => {
     // Mar 16: carry-forward → 120000
     expect(history[2].value).toBe(paise(120000));
   });
+
+  it('handles same-day add + value_update and pre-window dates cleanly', () => {
+    const inv: InvestmentTxSet = {
+      investmentId: 1,
+      txs: [
+        tx(1, 'add', '2024-01-01', paise(50000)),
+        tx(2, 'add', '2024-01-10', paise(10000)),
+        tx(3, 'value_update', '2024-01-10', paise(65000)), // end-of-day valuation overrides same-day add
+        tx(4, 'withdraw', '2024-01-12', paise(5000)),
+      ],
+    };
+    const history = computePortfolioHistory([inv], '2024-01-09', '2024-01-13');
+    expect(history.map(h => h.value)).toEqual([
+      paise(50000), // Jan 09
+      paise(65000), // Jan 10 (value_update overrides same-day add)
+      paise(65000), // Jan 11
+      paise(60000), // Jan 12 (after 5000 withdraw)
+      paise(60000), // Jan 13
+    ]);
+  });
+
+  it('returns empty array when fromDate > toDate', () => {
+    const inv: InvestmentTxSet = {
+      investmentId: 1,
+      txs: [tx(1, 'add', '2024-05-01', paise(10000))],
+    };
+    expect(computePortfolioHistory([inv], '2024-06-01', '2024-05-01')).toEqual([]);
+  });
 });
 
 // ─── computeStockHoldings ────────────────────────────────────────────────────

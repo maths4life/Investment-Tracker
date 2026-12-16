@@ -1,34 +1,10 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import { getReadySql } from '../neon.js';
 import { computeExpenseMetrics } from '../calculations.js';
 import { getAllExpensesForUser, normalizeExpenseRow } from '../helpers.js';
+import { CreateExpenseSchema, UpdateExpenseSchema } from '../validators.js';
 
 const router = Router();
-
-const FREQUENCIES = ['weekly', 'monthly', 'quarterly', 'yearly'] as const;
-
-const CreateExpenseSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  category: z.string().trim().min(1).max(60).default('Other'),
-  amount: z.number().positive('Amount must be positive'),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  is_recurring: z.boolean().default(false),
-  frequency: z.enum(FREQUENCIES).nullable().optional(),
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  note: z.string().max(500).nullable().optional(),
-});
-
-const UpdateExpenseSchema = z.object({
-  title: z.string().trim().min(1).max(200).optional(),
-  category: z.string().trim().min(1).max(60).optional(),
-  amount: z.number().positive().optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  is_recurring: z.boolean().optional(),
-  frequency: z.enum(FREQUENCIES).nullable().optional(),
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  note: z.string().max(500).nullable().optional(),
-});
 
 // GET /api/expenses
 router.get('/', async (req, res, next) => {
@@ -56,14 +32,19 @@ router.post('/', async (req, res, next) => {
     const resolvedFreq = is_recurring ? frequency ?? 'monthly' : null;
     const resolvedEnd = is_recurring ? end_date ?? null : null;
 
+    if (resolvedEnd && resolvedEnd < date) {
+      res.status(400).json({ error: 'End date cannot be earlier than start date' });
+      return;
+    }
+
     const sql = await getReadySql();
     const rows = await sql`
       INSERT INTO expenses (
         user_id, title, category, amount, date, is_recurring, frequency, end_date, note
       )
       VALUES (
-        ${userId}, ${title}, ${category}, ${Math.round(amount)}, ${date}::date,
-        ${is_recurring}, ${resolvedFreq}, ${resolvedEnd ? resolvedEnd : null}::date, ${note ?? null}
+        ${userId}, ${title}, ${category}, ${amount}, ${date}::date,
+        ${is_recurring}, ${resolvedFreq}, ${resolvedEnd}::date, ${note ?? null}
       )
       RETURNING id, user_id, title, category, amount,
                 to_char(date, 'YYYY-MM-DD') AS date,
@@ -115,7 +96,7 @@ router.patch('/:id', async (req, res, next) => {
     const merged = {
       title: parsed.data.title ?? existing.title,
       category: parsed.data.category ?? existing.category,
-      amount: parsed.data.amount != null ? Math.round(parsed.data.amount) : existing.amount,
+      amount: parsed.data.amount ?? existing.amount,
       date: parsed.data.date ?? existing.date,
       is_recurring: isRecurring,
       frequency: isRecurring
@@ -126,6 +107,11 @@ router.patch('/:id', async (req, res, next) => {
         : null,
       note: 'note' in parsed.data ? parsed.data.note ?? null : existing.note ?? null,
     };
+
+    if (merged.end_date && merged.end_date < merged.date) {
+      res.status(400).json({ error: 'End date cannot be earlier than start date' });
+      return;
+    }
 
     const updatedRows = await sql`
       UPDATE expenses

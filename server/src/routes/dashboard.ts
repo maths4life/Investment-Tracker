@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { getReadySql } from '../neon.js';
 import {
-  computeMetrics,
   computePortfolioHistory,
   computePortfolioXIRR,
   computeExpenseMetrics,
@@ -9,10 +8,12 @@ import {
   type InvestmentTxSet,
 } from '../calculations.js';
 import {
+  buildInvestmentSummary,
   getAllExpensesForUser,
   getAllTxsForUser,
   normalizeInvestmentRow,
   normalizeTxRow,
+  resolveRangeFromDate,
   type InvestmentRow,
 } from '../helpers.js';
 
@@ -58,37 +59,30 @@ router.get('/', async (req, res, next) => {
 
     const categoryMap = new Map<string, { added: number; currentValue: number }>();
     const allTxs: TxRow[] = [];
-    const perInvMetrics: { inv: InvestmentRow; metrics: ReturnType<typeof computeMetrics>; txs: TxRow[] }[] = [];
-    const updateDueList: { id: number; name: string; daysSince: number | null }[] = [];
-
-    for (const inv of investments) {
+    const summaries = investments.map(inv => {
       const txs = txByInv.get(inv.id) ?? [];
       allTxs.push(...txs);
-      const metrics = computeMetrics(txs, today);
-      perInvMetrics.push({ inv, metrics, txs });
+      return buildInvestmentSummary(inv, txs, today);
+    });
 
-      totalAdded += metrics.totalAdded;
-      totalWithdrawn += metrics.totalWithdrawn;
-      totalCurrentValue += metrics.currentValue;
+    const updateDueList: { id: number; name: string; daysSince: number | null }[] = [];
 
-      if (!categoryMap.has(inv.category)) categoryMap.set(inv.category, { added: 0, currentValue: 0 });
-      const cat = categoryMap.get(inv.category)!;
-      cat.added += metrics.totalAdded;
-      cat.currentValue += metrics.currentValue;
+    for (const s of summaries) {
+      totalAdded += s.totalAdded;
+      totalWithdrawn += s.totalWithdrawn;
+      totalCurrentValue += s.currentValue;
 
-      if (metrics.currentValue > 0) {
-        const valueUpdates = txs.filter(t => t.type === 'value_update');
-        const lastVU = valueUpdates.sort((a, b) => b.date.localeCompare(a.date))[0];
-        const daysSince = lastVU
-          ? (today.getTime() - new Date(lastVU.date + 'T00:00:00').getTime()) / 86400000
-          : null;
-        if (daysSince === null || daysSince > 30) {
-          updateDueList.push({
-            id: inv.id,
-            name: inv.name,
-            daysSince: daysSince !== null ? Math.floor(daysSince) : null,
-          });
-        }
+      if (!categoryMap.has(s.category)) categoryMap.set(s.category, { added: 0, currentValue: 0 });
+      const cat = categoryMap.get(s.category)!;
+      cat.added += s.totalAdded;
+      cat.currentValue += s.currentValue;
+
+      if (s.updateDue) {
+        updateDueList.push({
+          id: s.id,
+          name: s.name,
+          daysSince: s.daysSinceUpdate,
+        });
       }
     }
 
@@ -103,22 +97,22 @@ router.get('/', async (req, res, next) => {
       pct: totalCurrentValue > 0 ? currentValue / totalCurrentValue : 0,
     }));
 
-    const performers = perInvMetrics
-      .filter(p => p.metrics.totalAdded > 0)
+    const performers = summaries
+      .filter(p => p.totalAdded > 0)
       .map(p => ({
-        id: p.inv.id,
-        name: p.inv.name,
-        category: p.inv.category,
-        returnPct: p.metrics.returnPct,
-        currentValue: p.metrics.currentValue,
-        profitLoss: p.metrics.profitLoss,
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        returnPct: p.returnPct,
+        currentValue: p.currentValue,
+        profitLoss: p.profitLoss,
       }))
       .sort((a, b) => (b.returnPct ?? -Infinity) - (a.returnPct ?? -Infinity));
 
     const best = performers[0] ?? null;
     const worst = performers[performers.length - 1] ?? null;
 
-    const recentTxs = recentRaw.map((t: Record<string, any>) => ({
+    const recentTxs = recentRaw.map((t: Record<string, unknown>) => ({
       ...normalizeTxRow(t),
       investment_name: String(t.investment_name || ''),
       category: String(t.category || ''),
@@ -187,25 +181,7 @@ router.get('/history', async (req, res, next) => {
     }
 
     const earliestDate = allTxs.reduce((min, t) => (t.date < min ? t.date : min), allTxs[0].date);
-
-    let fromDate: string;
-    if (range === '1M') {
-      const d = new Date(today);
-      d.setMonth(d.getMonth() - 1);
-      fromDate = d.toISOString().slice(0, 10);
-    } else if (range === '6M') {
-      const d = new Date(today);
-      d.setMonth(d.getMonth() - 6);
-      fromDate = d.toISOString().slice(0, 10);
-    } else if (range === '1Y') {
-      const d = new Date(today);
-      d.setFullYear(d.getFullYear() - 1);
-      fromDate = d.toISOString().slice(0, 10);
-    } else {
-      fromDate = earliestDate;
-    }
-
-    if (fromDate < earliestDate) fromDate = earliestDate;
+    const fromDate = resolveRangeFromDate(range, earliestDate, today);
 
     const history = computePortfolioHistory(sets, fromDate, toDate, today);
 
