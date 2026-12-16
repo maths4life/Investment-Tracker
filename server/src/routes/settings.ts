@@ -77,6 +77,7 @@ router.delete('/account', async (req, res, next) => {
       txn`DELETE FROM holdings_prices WHERE user_id = ${userId}`,
       txn`DELETE FROM transactions WHERE user_id = ${userId}`,
       txn`DELETE FROM investments WHERE user_id = ${userId}`,
+      txn`DELETE FROM expenses WHERE user_id = ${userId}`,
       txn`DELETE FROM settings WHERE user_id = ${userId}`,
     ]);
 

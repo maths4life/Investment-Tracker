@@ -4,10 +4,12 @@ import {
   computeMetrics,
   computePortfolioHistory,
   computePortfolioXIRR,
+  computeExpenseMetrics,
   type TxRow,
   type InvestmentTxSet,
 } from '../calculations.js';
 import {
+  getAllExpensesForUser,
   getAllTxsForUser,
   normalizeInvestmentRow,
   normalizeTxRow,
@@ -22,7 +24,7 @@ router.get('/', async (req, res, next) => {
     const today = new Date();
     const sql = await getReadySql();
 
-    const [investmentsRaw, txByInv, recentRaw, targetRows] = await Promise.all([
+    const [investmentsRaw, txByInv, recentRaw, targetRows, expenses] = await Promise.all([
       sql`
         SELECT id, user_id, name, category, created_at
         FROM investments
@@ -45,6 +47,7 @@ router.get('/', async (req, res, next) => {
         WHERE user_id = ${userId} AND key = 'target_allocation'
         LIMIT 1
       `,
+      getAllExpensesForUser(userId),
     ]);
 
     const investments: InvestmentRow[] = investmentsRaw.map(r => normalizeInvestmentRow(r));
@@ -129,6 +132,9 @@ router.get('/', async (req, res, next) => {
       } catch {}
     }
 
+    const expenseSummary = computeExpenseMetrics(expenses, today);
+    const netWealth = totalCurrentValue - expenseSummary.totalExpensesToDate;
+
     res.json({
       totalValue: totalCurrentValue,
       totalAdded,
@@ -142,6 +148,8 @@ router.get('/', async (req, res, next) => {
       worst,
       updatesDue: updateDueList,
       recentTransactions: recentTxs,
+      expenseSummary,
+      netWealth,
     });
   } catch (err) {
     next(err);

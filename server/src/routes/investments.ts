@@ -11,16 +11,14 @@ import { computeMetrics, computeInvestmentHistory, daysSinceLastValueUpdate } fr
 
 const router = Router();
 
-const CATEGORIES = ['Stocks', 'Mutual Funds', 'Fixed Deposits', 'Gold', 'PPF/EPF', 'Crypto', 'Other'] as const;
-
 const CreateInvestmentSchema = z.object({
   name: z.string().min(1).max(200),
-  category: z.enum(CATEGORIES),
+  category: z.string().trim().min(1).max(60),
 });
 
 const UpdateInvestmentSchema = z.object({
   name: z.string().min(1).max(200).optional(),
-  category: z.enum(CATEGORIES).optional(),
+  category: z.string().trim().min(1).max(60).optional(),
 });
 
 // GET /api/investments

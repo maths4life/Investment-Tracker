@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, MoreHorizontal, Trash2, ChevronDown } from 'lucide-react';
+import { Plus, MoreHorizontal, Trash2, ChevronDown, FileSpreadsheet } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { getInvestments, createInvestment, deleteInvestment } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import Modal from '../components/Modal';
+import ExcelImportModal from '../components/ExcelImportModal';
 import { formatINR, formatReturn, formatXIRR, formatDate, plClass, returnClass } from '../lib/format';
 import { CATEGORIES, type Category, type InvestmentWithMetrics } from '../types';
 
@@ -20,6 +21,7 @@ export default function Investments() {
   const [sortKey, setSortKey] = useState<SortKey>('currentValue');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [addOpen, setAddOpen] = useState(() => searchParams.get('add') === '1');
+  const [excelOpen, setExcelOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<InvestmentWithMetrics | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -30,6 +32,15 @@ export default function Investments() {
       setAddOpen(true);
     }
   }, [searchParams]);
+
+  // Keep sidebar Asset Classes synchronized whenever investments load/change
+  useEffect(() => {
+    if (investments) {
+      window.dispatchEvent(
+        new CustomEvent('portfolio-investments-updated', { detail: investments })
+      );
+    }
+  }, [investments]);
 
   if (loading) return <div className="text-muted text-sm">Loading...</div>;
   if (error) return <div className="text-negative text-sm">Error: {error}</div>;
@@ -76,12 +87,18 @@ export default function Investments() {
   return (
     <div className="space-y-6 pb-16 md:pb-0">
       {/* Header */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight text-text">Investments</h1>
-        <button className="btn btn-primary" onClick={() => setAddOpen(true)}>
-          <Plus size={14} strokeWidth={1.5} />
-          Add investment
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" className="btn gap-1.5" onClick={() => setExcelOpen(true)}>
+            <FileSpreadsheet size={14} strokeWidth={1.5} />
+            Import Excel
+          </button>
+          <button className="btn btn-primary" onClick={() => setAddOpen(true)}>
+            <Plus size={14} strokeWidth={1.5} />
+            Add investment
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -101,10 +118,10 @@ export default function Investments() {
       {/* Table */}
       {filtered.length === 0 ? (
         <p className="text-muted text-sm">
-          {investments.length === 0 ? 'No investments yet. Add your first investment.' : 'No matches found.'}
+          {investments.length === 0 ? 'No investments yet. Add your first investment or import from Excel.' : 'No matches found.'}
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="card overflow-x-auto">
           <table className="table-base">
             <thead>
               <tr>
@@ -211,6 +228,12 @@ export default function Investments() {
           </button>
         </div>
       </Modal>
+
+      <ExcelImportModal
+        open={excelOpen}
+        onClose={() => setExcelOpen(false)}
+        onImported={refetch}
+      />
     </div>
   );
 }
@@ -225,19 +248,23 @@ interface AddInvestmentModalProps {
 
 function AddInvestmentModal({ open, onClose, onCreated }: AddInvestmentModalProps) {
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<Category>('Mutual Funds');
+  const [category, setCategory] = useState<string>('Mutual Funds');
+  const [customCategory, setCustomCategory] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedCategory = category === '__CUSTOM__' ? customCategory.trim() : category;
     if (!name.trim()) { setError('Name is required'); return; }
+    if (!resolvedCategory) { setError('Category name is required'); return; }
     setSubmitting(true);
     setError('');
     try {
-      await createInvestment({ name: name.trim(), category });
+      await createInvestment({ name: name.trim(), category: resolvedCategory });
       setName('');
       setCategory('Mutual Funds');
+      setCustomCategory('');
       onClose();
       onCreated();
     } catch (err: unknown) {
@@ -252,15 +279,27 @@ function AddInvestmentModal({ open, onClose, onCreated }: AddInvestmentModalProp
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label className="label">Name</label>
-          <input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Nifty 50 Index Fund" />
+          <input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Nifty 50 Index Fund or Bitcoin Wallet" />
           {error && <p className="field-error">{error}</p>}
         </div>
         <div>
           <label className="label">Category</label>
-          <select className="select" value={category} onChange={e => setCategory(e.target.value as Category)}>
+          <select className="select" value={category} onChange={e => setCategory(e.target.value)}>
             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            <option value="__CUSTOM__">+ Custom asset class...</option>
           </select>
         </div>
+        {category === '__CUSTOM__' && (
+          <div>
+            <label className="label">Custom Asset Class</label>
+            <input
+              className="input"
+              value={customCategory}
+              onChange={e => setCustomCategory(e.target.value)}
+              placeholder="e.g. Real Estate, Bonds, ESOPs"
+            />
+          </div>
+        )}
         <div className="flex gap-2 justify-end pt-2">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>

@@ -86,9 +86,38 @@ export const getSettings = () => request<import('../types').Settings>('/settings
 export const updateSettings = (data: import('../types').Settings) =>
   request<import('../types').Settings>('/settings', { method: 'PUT', body: JSON.stringify(data) });
 
+// Expenses
+export const getExpenses = () =>
+  request<import('../types').ExpensesResponse>('/expenses');
+export const createExpense = (
+  data: Omit<import('../types').Expense, 'id' | 'created_at'>
+) =>
+  request<import('../types').Expense>('/expenses', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+export const updateExpense = (
+  id: number,
+  data: Partial<Omit<import('../types').Expense, 'id' | 'created_at'>>
+) =>
+  request<import('../types').Expense>(`/expenses/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
+export const deleteExpense = (id: number) =>
+  request<void>(`/expenses/${id}`, { method: 'DELETE' });
+
 // Export / Import
 export const exportJSON = () => window.open('/api/export/json', '_blank');
 export const exportCSV = () => window.open('/api/export/csv', '_blank');
 export const importJSON = (data: unknown) =>
-  request<{ success: boolean; invested: number; transactions: number }>('/import/json', { method: 'POST', body: JSON.stringify(data) });
+  request<{ success: boolean; invested: number; transactions: number; expenses?: number }>(
+    '/import/json',
+    { method: 'POST', body: JSON.stringify(data) }
+  );
+export const importExcel = (payload: import('../types').ExcelImportPayload) =>
+  request<import('../types').ExcelImportResult>('/import/excel', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 

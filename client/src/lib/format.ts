@@ -49,6 +49,13 @@ export function formatPL(paise: number): string {
   return `${sign}${INR_FULL.format(abs)}`;
 }
 
+/** Format YYYY-MM as "Sep 26" */
+export function formatMonth(ym: string): string {
+  if (!ym || !ym.includes('-')) return ym;
+  const d = new Date(ym + '-01T00:00:00');
+  return d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+}
+
 /** Format an ISO date string as "05 Nov 2026" */
 export function formatDate(iso: string): string {
   if (!iso) return '–';
@@ -85,18 +92,32 @@ export function returnClass(pct: number | null): string {
   return plClass(pct);
 }
 
-/** Category palette — muted, distinguishable */
+/** Category palette — distinguishable across light & dark surfaces */
 export const CATEGORY_COLORS: Record<string, string> = {
-  'Mutual Funds': '#6B8CAE',   // slate blue
-  'Stocks': '#7A9E7E',         // sage
-  'Fixed Deposits': '#C9A96E', // sand
-  'Gold': '#B5967A',           // dusty rose / tan
-  'PPF/EPF': '#7E9E9A',        // grey-teal
-  'Crypto': '#A8956E',         // taupe
-  'Other': '#9CA3AF',          // neutral grey
+  'Mutual Funds': '#3B82F6',   // blue
+  'Stocks': '#10B981',         // emerald
+  'Fixed Deposits': '#F59E0B', // amber
+  'Gold': '#EAB308',           // gold
+  'PPF/EPF': '#14B8A6',        // teal
+  'Crypto': '#8B5CF6',         // violet
+  'Other': '#6B7280',          // neutral slate
 };
 
+const FALLBACK_PALETTE = [
+  '#EC4899',
+  '#06B6D4',
+  '#84CC16',
+  '#F97316',
+  '#6366F1',
+  '#0EA5E9',
+];
+
 export function categoryColor(cat: string): string {
-  return CATEGORY_COLORS[cat] ?? '#9CA3AF';
+  if (CATEGORY_COLORS[cat]) return CATEGORY_COLORS[cat];
+  let hash = 0;
+  for (let i = 0; i < cat.length; i++) {
+    hash = (hash * 31 + cat.charCodeAt(i)) | 0;
+  }
+  return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
 }
 

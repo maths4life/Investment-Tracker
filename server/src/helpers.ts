@@ -1,5 +1,12 @@
 import { getReadySql, toDateString, toIsoString } from './neon.js';
-import { computeMetrics, computeStockHoldings, daysSinceLastValueUpdate, type TxRow } from './calculations.js';
+import {
+  computeMetrics,
+  computeStockHoldings,
+  daysSinceLastValueUpdate,
+  type TxRow,
+  type ExpenseRow,
+  type ExpenseFrequency,
+} from './calculations.js';
 
 export interface InvestmentRow {
   id: number;
@@ -12,6 +19,11 @@ export interface InvestmentRow {
 export interface NormalizedTxRow extends TxRow {
   user_id: string;
   investment_id: number;
+  created_at: string;
+}
+
+export interface NormalizedExpenseRow extends ExpenseRow {
+  user_id: string;
   created_at: string;
 }
 
@@ -39,6 +51,39 @@ export function normalizeTxRow(row: Record<string, any>): NormalizedTxRow {
     price_per_share: row.price_per_share != null ? Number(row.price_per_share) : null,
     created_at: toIsoString(row.created_at),
   };
+}
+
+export function normalizeExpenseRow(row: Record<string, any>): NormalizedExpenseRow {
+  return {
+    id: Number(row.id),
+    user_id: String(row.user_id),
+    title: String(row.title),
+    category: String(row.category || 'Other'),
+    amount: Number(row.amount),
+    date: toDateString(row.date),
+    is_recurring: Boolean(row.is_recurring),
+    frequency: (row.frequency as ExpenseFrequency | null) ?? null,
+    end_date: row.end_date != null ? toDateString(row.end_date) : null,
+    note: row.note != null ? String(row.note) : null,
+    created_at: toIsoString(row.created_at),
+  };
+}
+
+export async function getAllExpensesForUser(
+  userId: string = 'default-profile'
+): Promise<NormalizedExpenseRow[]> {
+  const sql = await getReadySql();
+  const rows = await sql`
+    SELECT id, user_id, title, category, amount,
+           to_char(date, 'YYYY-MM-DD') AS date,
+           is_recurring, frequency,
+           CASE WHEN end_date IS NOT NULL THEN to_char(end_date, 'YYYY-MM-DD') ELSE NULL END AS end_date,
+           note, created_at
+    FROM expenses
+    WHERE user_id = ${userId}
+    ORDER BY date DESC, id DESC
+  `;
+  return rows.map(r => normalizeExpenseRow(r));
 }
 
 export async function getInvestmentWithMetrics(

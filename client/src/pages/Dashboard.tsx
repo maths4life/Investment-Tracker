@@ -27,10 +27,15 @@ import {
   Award,
   ArrowRight,
   Plus,
+  FileSpreadsheet,
+  Repeat,
+  Receipt,
+  Scale,
 } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { getDashboard, getPortfolioHistory, getInvestments } from '../lib/api';
 import { DashboardData, PortfolioPoint, InvestmentWithMetrics } from '../types';
+import ExcelImportModal from '../components/ExcelImportModal';
 import {
   formatINR,
   formatCompact,
@@ -57,17 +62,26 @@ export default function Dashboard() {
   } = useApi<InvestmentWithMetrics[]>(getInvestments);
   const [range, setRange] = useState<(typeof RANGES)[number]>('1Y');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [excelOpen, setExcelOpen] = useState(false);
 
   const { data: history, loading: histLoading } = useApi<PortfolioPoint[]>(
     useCallback(() => getPortfolioHistory(range), [range])
   );
 
-  // Sync updates-due badge to top navbar bell without extra API fetches
+  // Sync updates-due badge & sidebar asset classes without extra API fetches
   useEffect(() => {
     window.dispatchEvent(
       new CustomEvent('portfolio-updates-due', { detail: data?.updatesDue ?? [] })
     );
   }, [data?.updatesDue]);
+
+  useEffect(() => {
+    if (investments) {
+      window.dispatchEvent(
+        new CustomEvent('portfolio-investments-updated', { detail: investments })
+      );
+    }
+  }, [investments]);
 
   const sortedHoldings = useMemo(() => {
     if (!investments) return [];
@@ -136,10 +150,13 @@ export default function Dashboard() {
     worst,
     updatesDue,
     recentTransactions,
+    expenseSummary,
+    netWealth,
   } = data;
 
   const netInvested = totalAdded - totalWithdrawn;
   const holdingsCount = investments?.length ?? 0;
+  const computedNetWealth = netWealth ?? totalValue - (expenseSummary?.totalExpensesToDate ?? 0);
 
   return (
     <div className="space-y-6">
@@ -160,6 +177,15 @@ export default function Dashboard() {
           >
             <RefreshCw size={14} className={loading || invLoading ? 'animate-spin' : ''} />
             <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExcelOpen(true)}
+            className="btn gap-1.5"
+            title="Import assets and expenses from Excel"
+          >
+            <FileSpreadsheet size={14} />
+            <span>Import Excel</span>
           </button>
           <Link to="/investments?add=1" className="btn btn-primary gap-1.5">
             <Plus size={14} />
@@ -319,6 +345,80 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* Complete Wealth & Expenses Strip */}
+      {expenseSummary && (
+        <div className="card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <div>
+              <h2 className="text-sm font-semibold text-text">Wealth & Expense Picture</h2>
+              <p className="text-xs text-muted">
+                Combined view of portfolio assets alongside one-time and recurring outflows
+              </p>
+            </div>
+            <Link
+              to="/expenses"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-text transition-colors"
+            >
+              <span>Manage Expenses</span>
+              <ArrowRight size={13} />
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>Total Expenses (To Date)</span>
+                <TrendingDown size={14} className="text-negative" />
+              </div>
+              <p className="text-lg font-bold text-negative tabular-nums mt-1.5">
+                {formatINR(expenseSummary.totalExpensesToDate)}
+              </p>
+              <p className="text-[11px] text-muted mt-0.5">
+                One-time {formatCompact(expenseSummary.totalOneTimeToDate)} · Recurring{' '}
+                {formatCompact(expenseSummary.totalRecurringToDate)}
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>Monthly Recurring Burn</span>
+                <Repeat size={14} />
+              </div>
+              <p className="text-lg font-bold text-text tabular-nums mt-1.5">
+                {formatINR(expenseSummary.monthlyRecurringBurn)}
+              </p>
+              <p className="text-[11px] text-muted mt-0.5">
+                {expenseSummary.activeRecurringCount} active recurring{' '}
+                {expenseSummary.activeRecurringCount === 1 ? 'bill' : 'bills'}
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>Projected Annual Recurring</span>
+                <Receipt size={14} />
+              </div>
+              <p className="text-lg font-bold text-text tabular-nums mt-1.5">
+                {formatINR(expenseSummary.annualRecurringProjected)}
+              </p>
+              <p className="text-[11px] text-muted mt-0.5">Annualized recurring run-rate</p>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>Net Position (Assets − Expenses)</span>
+                <Scale size={14} className={plClass(computedNetWealth)} />
+              </div>
+              <p className={`text-lg font-bold tabular-nums mt-1.5 ${plClass(computedNetWealth)}`}>
+                {formatPL(computedNetWealth)}
+              </p>
+              <p className="text-[11px] text-muted mt-0.5">
+                Assets {formatCompact(totalValue)} vs Spend {formatCompact(expenseSummary.totalExpensesToDate)}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Dual Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -837,6 +937,12 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      <ExcelImportModal
+        open={excelOpen}
+        onClose={() => setExcelOpen(false)}
+        onImported={handleRefreshAll}
+      />
     </div>
   );
 }

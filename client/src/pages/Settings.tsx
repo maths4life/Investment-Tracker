@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Download, Upload, Info, Check, AlertCircle } from 'lucide-react';
+import { Download, Upload, Info, Check, AlertCircle, FileSpreadsheet } from 'lucide-react';
 import { getSettings, updateSettings, exportJSON, exportCSV, importJSON } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import { CATEGORIES } from '../types';
 import type { Settings as SettingsType } from '../types';
 import Modal from '../components/Modal';
+import ExcelImportModal from '../components/ExcelImportModal';
 
 export default function Settings() {
   const { data: settings, loading, refetch } = useApi<SettingsType>(getSettings);
@@ -23,6 +24,7 @@ export default function Settings() {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [excelOpen, setExcelOpen] = useState(false);
 
   useEffect(() => {
     if (settings) {
@@ -237,7 +239,7 @@ export default function Settings() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* Export JSON */}
           <div className="card p-4 flex flex-col justify-between space-y-3">
             <div>
@@ -291,6 +293,24 @@ export default function Settings() {
               />
             </label>
           </div>
+
+          {/* Import Excel / CSV */}
+          <div className="card p-4 flex flex-col justify-between space-y-3">
+            <div>
+              <p className="text-xs font-medium text-text mb-1">Import Excel / CSV</p>
+              <p className="text-xs text-muted leading-relaxed">
+                Merge assets & expenses from .xlsx/.csv sheets with smart date detection.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExcelOpen(true)}
+              className="btn w-full justify-center text-xs"
+            >
+              <FileSpreadsheet size={13} strokeWidth={1.5} />
+              Import Excel
+            </button>
+          </div>
         </div>
       </section>
 
@@ -325,6 +345,12 @@ export default function Settings() {
           </div>
         </div>
       </Modal>
+
+      <ExcelImportModal
+        open={excelOpen}
+        onClose={() => setExcelOpen(false)}
+        onImported={() => setImportSuccess('Excel data imported successfully!')}
+      />
     </div>
   );
 }

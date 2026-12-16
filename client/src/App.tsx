@@ -3,6 +3,7 @@ import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import Investments from './pages/Investments';
 import InvestmentDetail from './pages/InvestmentDetail';
+import Expenses from './pages/Expenses';
 import Settings from './pages/Settings';
 
 export default function App() {
@@ -12,6 +13,7 @@ export default function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/investments" element={<Investments />} />
         <Route path="/investments/:id" element={<InvestmentDetail />} />
+        <Route path="/expenses" element={<Expenses />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Dashboard />} />
       </Routes>

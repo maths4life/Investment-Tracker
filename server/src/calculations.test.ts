@@ -4,8 +4,10 @@ import {
   computeXIRR,
   computePortfolioHistory,
   computeStockHoldings,
+  computeExpenseMetrics,
   type TxRow,
   type InvestmentTxSet,
+  type ExpenseRow,
 } from './calculations.js';
 
 // Helper to build a TxRow
@@ -221,6 +223,82 @@ describe('computeStockHoldings', () => {
     const holdings = computeStockHoldings(txs, { TCS: paise(1200) });
     const tcs = holdings.find(h => h.stockName === 'TCS');
     expect(tcs!.currentValue).toBe(paise(12000));
+  });
+});
+
+// ─── computeExpenseMetrics ───────────────────────────────────────────────────
+
+describe('computeExpenseMetrics', () => {
+  it('calculates one-time and monthly/yearly recurring expenses accurately', () => {
+    const expenses: ExpenseRow[] = [
+      {
+        id: 1,
+        title: 'Rent',
+        category: 'Housing',
+        amount: paise(20000),
+        date: '2026-09-01',
+        is_recurring: true,
+        frequency: 'monthly',
+      },
+      {
+        id: 2,
+        title: 'Health Insurance',
+        category: 'Insurance',
+        amount: paise(12000),
+        date: '2026-01-01',
+        is_recurring: true,
+        frequency: 'yearly',
+      },
+      {
+        id: 3,
+        title: 'Laptop',
+        category: 'Shopping',
+        amount: paise(60000),
+        date: '2026-03-01',
+        is_recurring: false,
+        frequency: null,
+      },
+    ];
+
+    const summary = computeExpenseMetrics(expenses, new Date('2026-12-16'));
+    // Rent: Sep, Oct, Nov, Dec = 4 * 20000 = 80000; Insurance: Jan = 12000 -> recurring = 92000
+    expect(summary.totalRecurringToDate).toBe(paise(92000));
+    expect(summary.totalOneTimeToDate).toBe(paise(60000));
+    expect(summary.totalExpensesToDate).toBe(paise(152000));
+    // Monthly burn: 20000 + 12000/12 = 21000
+    expect(summary.monthlyRecurringBurn).toBe(paise(21000));
+    expect(summary.annualRecurringProjected).toBe(paise(252000));
+    expect(summary.activeRecurringCount).toBe(2);
+  });
+
+  it('respects recurring end_date and tracks future scheduled items separately', () => {
+    const expenses: ExpenseRow[] = [
+      {
+        id: 1,
+        title: 'Ended Gym',
+        category: 'Health',
+        amount: paise(2000),
+        date: '2026-01-01',
+        end_date: '2026-03-15',
+        is_recurring: true,
+        frequency: 'monthly',
+      },
+      {
+        id: 2,
+        title: 'Future Trip',
+        category: 'Transport',
+        amount: paise(15000),
+        date: '2027-01-10',
+        is_recurring: false,
+        frequency: null,
+      },
+    ];
+
+    const summary = computeExpenseMetrics(expenses, new Date('2026-12-16'));
+    expect(summary.totalRecurringToDate).toBe(paise(6000)); // Jan, Feb, Mar
+    expect(summary.monthlyRecurringBurn).toBe(0); // ended before today
+    expect(summary.activeRecurringCount).toBe(0);
+    expect(summary.upcomingScheduled).toBe(paise(15000));
   });
 });
 

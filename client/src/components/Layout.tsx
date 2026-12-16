@@ -1,16 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   Bell,
   ChevronDown,
+  ChevronRight,
   Coins,
+  Cpu,
   Home,
   Landmark,
+  Layers,
   Menu,
   Moon,
   PieChart,
   Plus,
+  Receipt,
   Search,
   Settings,
   Shield,
@@ -20,18 +24,33 @@ import {
   X,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-import type { DashboardData } from '../types';
+import { getInvestments } from '../lib/api';
+import type { DashboardData, InvestmentWithMetrics } from '../types';
 
 type MenuState = 'full' | 'collapsed' | 'hidden';
 type UpdateDueItem = DashboardData['updatesDue'][number];
 
-const ASSET_CLASS_LINKS = [
-  { label: 'Mutual Funds', category: 'Mutual Funds', icon: PieChart },
-  { label: 'Stocks', category: 'Stocks', icon: TrendingUp },
-  { label: 'Fixed Deposits', category: 'Fixed Deposits', icon: Landmark },
-  { label: 'Gold', category: 'Gold', icon: Coins },
-  { label: 'PPF / EPF', category: 'PPF/EPF', icon: Shield },
+const BASE_ASSET_CATEGORIES = [
+  'Mutual Funds',
+  'Stocks',
+  'Fixed Deposits',
+  'Gold',
+  'PPF/EPF',
 ] as const;
+
+const CATEGORY_ICON_MAP: Record<string, typeof PieChart> = {
+  'Mutual Funds': PieChart,
+  'Stocks': TrendingUp,
+  'Fixed Deposits': Landmark,
+  'Gold': Coins,
+  'PPF/EPF': Shield,
+  'Crypto': Cpu,
+  'Other': Layers,
+};
+
+function getCategoryLabel(category: string): string {
+  return category === 'PPF/EPF' ? 'PPF / EPF' : category;
+}
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
@@ -46,6 +65,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [assetsExpanded, setAssetsExpanded] = useState(true);
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') ?? '');
   const [updatesDue, setUpdatesDue] = useState<UpdateDueItem[]>([]);
+  const [investments, setInvestments] = useState<InvestmentWithMetrics[] | null>(null);
+  const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
 
   // Sync mobile/desktop breakpoint
   useEffect(() => {
@@ -63,15 +84,61 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Listen for updates-due broadcasts from Dashboard without extra API requests
+  // Listen for updates-due & investments broadcasts without extra API requests
   useEffect(() => {
     const onUpdates = (e: Event) => {
       const detail = (e as CustomEvent<UpdateDueItem[]>).detail;
       if (Array.isArray(detail)) setUpdatesDue(detail);
     };
+    const onInvestments = (e: Event) => {
+      const detail = (e as CustomEvent<InvestmentWithMetrics[]>).detail;
+      if (Array.isArray(detail)) setInvestments(detail);
+    };
+    const onRefreshSidebar = () => {
+      getInvestments()
+        .then(list => setInvestments(list))
+        .catch(() => {});
+    };
     window.addEventListener('portfolio-updates-due', onUpdates);
-    return () => window.removeEventListener('portfolio-updates-due', onUpdates);
+    window.addEventListener('portfolio-investments-updated', onInvestments);
+    window.addEventListener('portfolio-refresh-sidebar', onRefreshSidebar);
+    return () => {
+      window.removeEventListener('portfolio-updates-due', onUpdates);
+      window.removeEventListener('portfolio-investments-updated', onInvestments);
+      window.removeEventListener('portfolio-refresh-sidebar', onRefreshSidebar);
+    };
   }, []);
+
+  // Load investments once on direct visits to routes that don't fetch investments themselves
+  useEffect(() => {
+    if (
+      investments === null &&
+      location.pathname !== '/' &&
+      location.pathname !== '/investments'
+    ) {
+      getInvestments()
+        .then(list => setInvestments(list))
+        .catch(() => {});
+    }
+  }, [investments, location.pathname]);
+
+  const assetClassEntries = useMemo(() => {
+    const grouped = new Map<string, InvestmentWithMetrics[]>();
+    for (const base of BASE_ASSET_CATEGORIES) {
+      grouped.set(base, []);
+    }
+    for (const inv of investments ?? []) {
+      const list = grouped.get(inv.category);
+      if (list) list.push(inv);
+      else grouped.set(inv.category, [inv]);
+    }
+    return Array.from(grouped.entries()).map(([category, items]) => ({
+      category,
+      label: getCategoryLabel(category),
+      icon: CATEGORY_ICON_MAP[category] ?? Layers,
+      items,
+    }));
+  }, [investments]);
 
   // Sync top search box with ?q param when visiting /investments
   useEffect(() => {
@@ -108,6 +175,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       return activeCategory ? activeCategory : 'Holdings';
     }
     if (location.pathname.startsWith('/investments/')) return 'Investment Detail';
+    if (location.pathname === '/expenses') return 'Expenses';
     if (location.pathname === '/settings') return 'Settings';
     return 'Portfolio';
   })();
@@ -183,10 +251,26 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <Wallet className="w-4 h-4 shrink-0" />
               {showText && <span className="ml-3 flex-1 truncate">Holdings</span>}
             </NavLink>
+
+            <NavLink
+              to="/expenses"
+              onClick={() => isMobile && setIsMobileMenuOpen(false)}
+              className={({ isActive }) =>
+                `flex items-center px-3 py-2 text-sm rounded-lg transition-colors relative group ${
+                  isActive
+                    ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-medium'
+                    : 'text-gray-700 dark:text-gray-300 hover:bg-fill'
+                }`
+              }
+              title={!showText ? 'Expenses' : undefined}
+            >
+              <Receipt className="w-4 h-4 shrink-0" />
+              {showText && <span className="ml-3 flex-1 truncate">Expenses</span>}
+            </NavLink>
           </div>
         </div>
 
-        {/* Asset Classes Section */}
+        {/* Asset Classes Section (dynamically expands with Crypto & custom categories) */}
         <div>
           {showText ? (
             <button
@@ -205,25 +289,71 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
           {(assetsExpanded || !showText) && (
             <div className="space-y-1">
-              {ASSET_CLASS_LINKS.map(item => {
+              {assetClassEntries.map(item => {
                 const isCatActive =
                   location.pathname === '/investments' && activeCategory === item.category;
                 const Icon = item.icon;
+                const hasItems = item.items.length > 0;
+                const isOpen = expandedClasses[item.category] ?? isCatActive;
                 return (
-                  <Link
-                    key={item.category}
-                    to={`/investments?category=${encodeURIComponent(item.category)}`}
-                    onClick={() => isMobile && setIsMobileMenuOpen(false)}
-                    className={`flex items-center px-3 py-2 text-sm rounded-lg transition-colors ${
-                      isCatActive
-                        ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-medium'
-                        : 'text-gray-700 dark:text-gray-300 hover:bg-fill'
-                    }`}
-                    title={!showText ? item.label : undefined}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    {showText && <span className="ml-3 truncate">{item.label}</span>}
-                  </Link>
+                  <div key={item.category}>
+                    <div
+                      className={`flex items-center rounded-lg transition-colors ${
+                        isCatActive
+                          ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-medium'
+                          : 'text-gray-700 dark:text-gray-300 hover:bg-fill'
+                      }`}
+                    >
+                      <Link
+                        to={`/investments?category=${encodeURIComponent(item.category)}`}
+                        onClick={() => isMobile && setIsMobileMenuOpen(false)}
+                        className="flex-1 flex items-center px-3 py-2 text-sm min-w-0"
+                        title={!showText ? item.label : undefined}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        {showText && <span className="ml-3 truncate">{item.label}</span>}
+                      </Link>
+                      {showText && hasItems && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedClasses(prev => ({
+                              ...prev,
+                              [item.category]: !isOpen,
+                            }))
+                          }
+                          className="mr-1.5 px-1.5 py-0.5 rounded text-[11px] text-muted hover:text-text inline-flex items-center gap-0.5"
+                          title={`Show ${item.label} investments`}
+                        >
+                          <span>{item.items.length}</span>
+                          <ChevronRight
+                            className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+                          />
+                        </button>
+                      )}
+                    </div>
+
+                    {showText && hasItems && isOpen && (
+                      <div className="ml-6 pl-3 border-l border-divider my-1 space-y-0.5">
+                        {item.items.map(inv => (
+                          <NavLink
+                            key={inv.id}
+                            to={`/investments/${inv.id}`}
+                            onClick={() => isMobile && setIsMobileMenuOpen(false)}
+                            className={({ isActive }) =>
+                              `block px-2 py-1 text-xs rounded-md truncate transition-colors ${
+                                isActive
+                                  ? 'text-blue-600 dark:text-blue-400 font-medium bg-blue-50/70 dark:bg-blue-950/30'
+                                  : 'text-muted hover:text-text hover:bg-fill'
+                              }`
+                            }
+                          >
+                            {inv.name}
+                          </NavLink>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

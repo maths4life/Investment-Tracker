@@ -326,3 +326,202 @@ export function isUpdateDue(txs: TxRow[], today: Date = new Date()): boolean {
   return days === null || days > 30;
 }
 
+// ─── Expense & Recurring Cashflow Calculations ───────────────────────────────
+
+export type ExpenseFrequency = 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+
+export interface ExpenseRow {
+  id: number;
+  title: string;
+  category: string;
+  amount: number; // paise
+  date: string; // YYYY-MM-DD
+  is_recurring: boolean;
+  frequency: ExpenseFrequency | null;
+  end_date?: string | null;
+  note?: string | null;
+}
+
+export interface ExpenseCategoryBreakdown {
+  category: string;
+  totalToDate: number;
+  monthlyRecurring: number;
+  count: number;
+}
+
+export interface ExpenseMonthlyPoint {
+  month: string; // YYYY-MM
+  oneTime: number;
+  recurring: number;
+  total: number;
+}
+
+export interface ExpenseSummary {
+  totalOneTimeToDate: number;
+  totalRecurringToDate: number;
+  totalExpensesToDate: number;
+  monthlyRecurringBurn: number;
+  annualRecurringProjected: number;
+  activeRecurringCount: number;
+  totalCount: number;
+  upcomingScheduled: number;
+  byCategory: ExpenseCategoryBreakdown[];
+  monthlySeries: ExpenseMonthlyPoint[];
+}
+
+function addMonthsClamped(isoStart: string, monthsToAdd: number): string {
+  const [yStr, mStr, dStr] = isoStart.split('-');
+  const startYear = Number(yStr);
+  const startMonth = Number(mStr) - 1;
+  const startDay = Number(dStr);
+  const totalMonths = startYear * 12 + startMonth + monthsToAdd;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(startDay, maxDay);
+  const mm = String(targetMonth + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${targetYear}-${mm}-${dd}`;
+}
+
+function addDaysISO(isoStart: string, days: number): string {
+  const [y, m, d] = isoStart.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Generates occurrence YYYY-MM-DD dates up to asOfDate (capped by optional end_date).
+ */
+export function generateExpenseOccurrences(exp: ExpenseRow, asOfDateStr: string): string[] {
+  const limit = exp.end_date && exp.end_date < asOfDateStr ? exp.end_date : asOfDateStr;
+  if (exp.date > limit) return [];
+  if (!exp.is_recurring || !exp.frequency) return [exp.date];
+
+  const dates: string[] = [];
+  for (let i = 0; i < 2000; i++) {
+    let nextDate: string;
+    if (exp.frequency === 'weekly') {
+      nextDate = addDaysISO(exp.date, i * 7);
+    } else if (exp.frequency === 'monthly') {
+      nextDate = addMonthsClamped(exp.date, i);
+    } else if (exp.frequency === 'quarterly') {
+      nextDate = addMonthsClamped(exp.date, i * 3);
+    } else {
+      nextDate = addMonthsClamped(exp.date, i * 12);
+    }
+    if (nextDate > limit) break;
+    dates.push(nextDate);
+  }
+  return dates;
+}
+
+export function monthlyEquivalentPaise(amount: number, frequency: ExpenseFrequency | null): number {
+  if (!frequency) return 0;
+  switch (frequency) {
+    case 'weekly':
+      return (amount * 52) / 12;
+    case 'monthly':
+      return amount;
+    case 'quarterly':
+      return amount / 3;
+    case 'yearly':
+      return amount / 12;
+  }
+}
+
+export function computeExpenseMetrics(
+  expenses: ExpenseRow[],
+  today: Date = new Date()
+): ExpenseSummary {
+  const todayStr = today.toISOString().slice(0, 10);
+
+  let totalOneTimeToDate = 0;
+  let totalRecurringToDate = 0;
+  let monthlyRecurringRaw = 0;
+  let activeRecurringCount = 0;
+  let upcomingScheduled = 0;
+
+  const catMap = new Map<string, ExpenseCategoryBreakdown>();
+  const monthMap = new Map<string, { oneTime: number; recurring: number }>();
+
+  const ensureCat = (cat: string) => {
+    let entry = catMap.get(cat);
+    if (!entry) {
+      entry = { category: cat, totalToDate: 0, monthlyRecurring: 0, count: 0 };
+      catMap.set(cat, entry);
+    }
+    return entry;
+  };
+
+  for (const exp of expenses) {
+    const cat = exp.category || 'Other';
+    const catEntry = ensureCat(cat);
+    catEntry.count += 1;
+
+    if (exp.date > todayStr) {
+      upcomingScheduled += exp.amount;
+    }
+
+    const occurrences = generateExpenseOccurrences(exp, todayStr);
+    const totalForExp = occurrences.length * exp.amount;
+
+    if (exp.is_recurring && exp.frequency) {
+      totalRecurringToDate += totalForExp;
+      const isActive = exp.date <= todayStr && (!exp.end_date || exp.end_date >= todayStr);
+      if (isActive) {
+        activeRecurringCount += 1;
+        const monthlyEq = monthlyEquivalentPaise(exp.amount, exp.frequency);
+        monthlyRecurringRaw += monthlyEq;
+        catEntry.monthlyRecurring += Math.round(monthlyEq);
+      }
+    } else {
+      totalOneTimeToDate += totalForExp;
+    }
+
+    catEntry.totalToDate += totalForExp;
+
+    for (const occ of occurrences) {
+      const ym = occ.slice(0, 7);
+      let bucket = monthMap.get(ym);
+      if (!bucket) {
+        bucket = { oneTime: 0, recurring: 0 };
+        monthMap.set(ym, bucket);
+      }
+      if (exp.is_recurring && exp.frequency) {
+        bucket.recurring += exp.amount;
+      } else {
+        bucket.oneTime += exp.amount;
+      }
+    }
+  }
+
+  const monthlyRecurringBurn = Math.round(monthlyRecurringRaw);
+  const annualRecurringProjected = Math.round(monthlyRecurringRaw * 12);
+  const totalExpensesToDate = totalOneTimeToDate + totalRecurringToDate;
+
+  const byCategory = Array.from(catMap.values()).sort((a, b) => b.totalToDate - a.totalToDate);
+  const monthlySeries = Array.from(monthMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-12)
+    .map(([month, v]) => ({
+      month,
+      oneTime: v.oneTime,
+      recurring: v.recurring,
+      total: v.oneTime + v.recurring,
+    }));
+
+  return {
+    totalOneTimeToDate,
+    totalRecurringToDate,
+    totalExpensesToDate,
+    monthlyRecurringBurn,
+    annualRecurringProjected,
+    activeRecurringCount,
+    totalCount: expenses.length,
+    upcomingScheduled,
+    byCategory,
+    monthlySeries,
+  };
+}
+

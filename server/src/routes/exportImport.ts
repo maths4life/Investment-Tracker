@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getReadySql, toIsoString } from '../neon.js';
-import { normalizeInvestmentRow, normalizeTxRow } from '../helpers.js';
+import {
+  getAllExpensesForUser,
+  normalizeInvestmentRow,
+  normalizeTxRow,
+} from '../helpers.js';
 
 const router = Router();
 
@@ -11,7 +15,7 @@ router.get('/json', async (req, res, next) => {
     const userId = req.userId;
     const sql = await getReadySql();
 
-    const [invRows, txRows, setRows, hpRows] = await Promise.all([
+    const [invRows, txRows, setRows, hpRows, expenses] = await Promise.all([
       sql`SELECT id, user_id, name, category, created_at FROM investments WHERE user_id = ${userId} ORDER BY id ASC`,
       sql`
         SELECT id, user_id, investment_id, type, to_char(date, 'YYYY-MM-DD') AS date,
@@ -22,6 +26,7 @@ router.get('/json', async (req, res, next) => {
       `,
       sql`SELECT user_id, key, value FROM settings WHERE user_id = ${userId}`,
       sql`SELECT user_id, investment_id, stock_name, price_per_share, updated_at FROM holdings_prices WHERE user_id = ${userId}`,
+      getAllExpensesForUser(userId),
     ]);
 
     const investments = invRows.map(r => normalizeInvestmentRow(r));
@@ -51,6 +56,7 @@ router.get('/json', async (req, res, next) => {
       transactions,
       settings,
       holdingsPrices,
+      expenses,
     });
   } catch (err) {
     next(err);
@@ -153,6 +159,21 @@ const ImportSchema = z.object({
       })
     )
     .optional(),
+  expenses: z
+    .array(
+      z.object({
+        title: z.string(),
+        category: z.string(),
+        amount: z.number(),
+        date: z.string(),
+        is_recurring: z.boolean().optional(),
+        frequency: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).nullable().optional(),
+        end_date: z.string().nullable().optional(),
+        note: z.string().nullable().optional(),
+        created_at: z.string().optional(),
+      })
+    )
+    .optional(),
 });
 
 // POST /api/import/json
@@ -173,6 +194,7 @@ router.post('/json', async (req, res, next) => {
       txn`DELETE FROM holdings_prices WHERE user_id = ${userId}`,
       txn`DELETE FROM transactions WHERE user_id = ${userId}`,
       txn`DELETE FROM investments WHERE user_id = ${userId}`,
+      txn`DELETE FROM expenses WHERE user_id = ${userId}`,
       txn`DELETE FROM settings WHERE user_id = ${userId}`,
     ]);
 
@@ -245,15 +267,155 @@ router.post('/json', async (req, res, next) => {
           `;
     });
 
-    const batch = [...txQueries, ...settingQueries, ...hpQueries];
-    if (batch.length > 0) {
-      await sql.transaction(batch);
+    const expQueries = (data.expenses || []).map(e => {
+      const isRec = Boolean(e.is_recurring);
+      const freq = isRec ? e.frequency ?? 'monthly' : null;
+      const endDt = isRec ? e.end_date ?? null : null;
+      return sql`
+        INSERT INTO expenses (
+          user_id, title, category, amount, date, is_recurring, frequency, end_date, note
+        )
+        VALUES (
+          ${userId}, ${e.title}, ${e.category}, ${Math.round(e.amount)}, ${e.date}::date,
+          ${isRec}, ${freq}, ${endDt}::date, ${e.note ?? null}
+        )
+      `;
+    });
+
+    const batch = [...txQueries, ...settingQueries, ...hpQueries, ...expQueries];
+    for (let i = 0; i < batch.length; i += 100) {
+      await sql.transaction(batch.slice(i, i + 100));
     }
 
     res.json({
       success: true,
       invested: data.investments.length,
       transactions: data.transactions.length,
+      expenses: data.expenses?.length ?? 0,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Schema for smart Excel import (merges assets + expenses without wiping existing records)
+const ExcelImportSchema = z.object({
+  assets: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(200),
+        category: z.string().trim().min(1).max(60),
+        type: z.enum(['add', 'withdraw', 'value_update']),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        amount: z.number().positive(),
+        note: z.string().max(500).nullable().optional(),
+        stock_name: z.string().max(100).nullable().optional(),
+        shares: z.number().positive().nullable().optional(),
+        price_per_share: z.number().positive().nullable().optional(),
+      })
+    )
+    .default([]),
+  expenses: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(200),
+        category: z.string().trim().min(1).max(60).default('Other'),
+        amount: z.number().positive(),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        is_recurring: z.boolean().default(false),
+        frequency: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).nullable().optional(),
+        end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        note: z.string().max(500).nullable().optional(),
+      })
+    )
+    .default([]),
+});
+
+// POST /api/import/excel
+router.post('/excel', async (req, res, next) => {
+  try {
+    const userId = req.userId;
+    const parsed = ExcelImportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid Excel import data', details: parsed.error.flatten() });
+      return;
+    }
+
+    const { assets, expenses } = parsed.data;
+    if (assets.length === 0 && expenses.length === 0) {
+      res.status(400).json({ error: 'No valid asset or expense rows to import.' });
+      return;
+    }
+
+    const sql = await getReadySql();
+
+    // Load existing investments to match by lowercase name + category
+    const existingInvRows = await sql`
+      SELECT id, name, category
+      FROM investments
+      WHERE user_id = ${userId}
+    `;
+
+    const invByKey = new Map<string, number>();
+    for (const row of existingInvRows) {
+      invByKey.set(String(row.name).trim().toLowerCase(), Number(row.id));
+    }
+
+    let investmentsCreated = 0;
+    const txQueries = [];
+
+    for (const item of assets) {
+      const lookupKey = item.name.trim().toLowerCase();
+      let investmentId = invByKey.get(lookupKey);
+
+      if (!investmentId) {
+        const inserted = await sql`
+          INSERT INTO investments (user_id, name, category)
+          VALUES (${userId}, ${item.name.trim()}, ${item.category.trim()})
+          RETURNING id
+        `;
+        investmentId = Number(inserted[0].id);
+        invByKey.set(lookupKey, investmentId);
+        investmentsCreated += 1;
+      }
+
+      txQueries.push(sql`
+        INSERT INTO transactions (
+          user_id, investment_id, type, date, amount, note, stock_name, shares, price_per_share
+        )
+        VALUES (
+          ${userId}, ${investmentId}, ${item.type}, ${item.date}::date, ${Math.round(item.amount)},
+          ${item.note ?? null}, ${item.stock_name ?? null}, ${item.shares ?? null},
+          ${item.price_per_share != null ? Math.round(item.price_per_share) : null}
+        )
+      `);
+    }
+
+    const expQueries = expenses.map(e => {
+      const isRec = Boolean(e.is_recurring);
+      const freq = isRec ? e.frequency ?? 'monthly' : null;
+      const endDt = isRec ? e.end_date ?? null : null;
+      return sql`
+        INSERT INTO expenses (
+          user_id, title, category, amount, date, is_recurring, frequency, end_date, note
+        )
+        VALUES (
+          ${userId}, ${e.title.trim()}, ${e.category.trim()}, ${Math.round(e.amount)}, ${e.date}::date,
+          ${isRec}, ${freq}, ${endDt}::date, ${e.note ?? null}
+        )
+      `;
+    });
+
+    const batch = [...txQueries, ...expQueries];
+    for (let i = 0; i < batch.length; i += 100) {
+      await sql.transaction(batch.slice(i, i + 100));
+    }
+
+    res.status(201).json({
+      success: true,
+      investmentsCreated,
+      transactionsAdded: txQueries.length,
+      expensesAdded: expQueries.length,
     });
   } catch (err) {
     next(err);
