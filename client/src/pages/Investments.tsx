@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, MoreHorizontal, Trash2, ChevronDown } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { getInvestments, createInvestment, deleteInvestment } from '../lib/api';
@@ -11,14 +11,25 @@ import { CATEGORIES, type Category, type InvestmentWithMetrics } from '../types'
 type SortKey = 'name' | 'currentValue' | 'profitLoss' | 'returnPct' | 'lastUpdated';
 
 export default function Investments() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { data: investments, loading, error, refetch } = useApi<InvestmentWithMetrics[]>(getInvestments);
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<Category | ''>('');
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
+  const [categoryFilter, setCategoryFilter] = useState<Category | ''>(
+    () => (searchParams.get('category') as Category | null) ?? ''
+  );
   const [sortKey, setSortKey] = useState<SortKey>('currentValue');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(() => searchParams.get('add') === '1');
   const [deleteTarget, setDeleteTarget] = useState<InvestmentWithMetrics | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    setSearch(searchParams.get('q') ?? '');
+    setCategoryFilter((searchParams.get('category') as Category | null) ?? '');
+    if (searchParams.get('add') === '1') {
+      setAddOpen(true);
+    }
+  }, [searchParams]);
 
   if (loading) return <div className="text-muted text-sm">Loading...</div>;
   if (error) return <div className="text-negative text-sm">Error: {error}</div>;
@@ -66,7 +77,7 @@ export default function Investments() {
     <div className="space-y-6 pb-16 md:pb-0">
       {/* Header */}
       <div className="flex items-center justify-between gap-4">
-        <h1 className="section-heading text-[16px]">Investments</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-text">Investments</h1>
         <button className="btn btn-primary" onClick={() => setAddOpen(true)}>
           <Plus size={14} strokeWidth={1.5} />
           Add investment
@@ -141,7 +152,7 @@ export default function Investments() {
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Portal>
                         <DropdownMenu.Content
-                          className="bg-surface border border-divider rounded shadow-md py-1 min-w-32 z-30"
+                          className="bg-surface border border-divider rounded-xl shadow-lg py-1 min-w-36 z-30"
                           align="end"
                         >
                           <DropdownMenu.Item asChild>
@@ -174,7 +185,18 @@ export default function Investments() {
       )}
 
       {/* Add Investment Modal */}
-      <AddInvestmentModal open={addOpen} onClose={() => setAddOpen(false)} onCreated={refetch} />
+      <AddInvestmentModal
+        open={addOpen}
+        onClose={() => {
+          setAddOpen(false);
+          if (searchParams.has('add')) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('add');
+            setSearchParams(next, { replace: true });
+          }
+        }}
+        onCreated={refetch}
+      />
 
       {/* Delete Confirmation Modal */}
       <Modal open={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Delete investment">

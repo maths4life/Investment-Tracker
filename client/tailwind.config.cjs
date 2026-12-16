@@ -1,16 +1,17 @@
 module.exports = {
+  darkMode: 'class',
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
       colors: {
-        bg: '#FAFAFA',
-        surface: '#FFFFFF',
-        text: '#1F2328',
-        muted: '#6B7280',
-        divider: '#E8E8E8',
-        fill: '#F3F4F6',
-        positive: '#4E8F6B',
-        negative: '#C8665B',
+        bg: 'rgb(var(--color-bg) / <alpha-value>)',
+        surface: 'rgb(var(--color-surface) / <alpha-value>)',
+        text: 'rgb(var(--color-text) / <alpha-value>)',
+        muted: 'rgb(var(--color-muted) / <alpha-value>)',
+        divider: 'rgb(var(--color-divider) / <alpha-value>)',
+        fill: 'rgb(var(--color-fill) / <alpha-value>)',
+        positive: 'rgb(var(--color-positive) / <alpha-value>)',
+        negative: 'rgb(var(--color-negative) / <alpha-value>)',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
@@ -19,14 +20,14 @@ module.exports = {
         '13': '13px',
       },
       borderRadius: {
-        DEFAULT: '4px',
-        md: '6px',
+        DEFAULT: '6px',
+        md: '8px',
+        xl: '12px',
       },
       maxWidth: {
-        content: '1120px',
+        content: '1400px',
       },
     },
   },
   plugins: [],
 };
-

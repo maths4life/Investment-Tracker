@@ -125,13 +125,13 @@ export default function Settings() {
   return (
     <div className="space-y-8 pb-16 md:pb-0 max-w-2xl">
       <div>
-        <h1 className="section-heading text-[16px] mb-1">Settings</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-text mb-1">Settings</h1>
         <p className="text-xs text-muted">Manage target allocations, database backup, and restore.</p>
       </div>
 
       {/* Dismissible Notice */}
       {!noticeDismissed && (
-        <div className="flex items-start justify-between gap-3 p-3.5 bg-fill border border-divider rounded">
+        <div className="flex items-start justify-between gap-3 p-3.5 bg-fill border border-divider rounded-xl">
           <div className="flex items-start gap-2.5">
             <Info size={16} strokeWidth={1.5} className="text-muted shrink-0 mt-0.5" />
             <div className="text-xs text-text leading-relaxed">
@@ -151,7 +151,7 @@ export default function Settings() {
       )}
 
       {/* Target Allocations Form */}
-      <section className="space-y-4">
+      <section className="card p-5 space-y-4">
         <div className="border-b border-divider pb-2">
           <h2 className="section-heading">Target Allocation</h2>
           <p className="text-xs text-muted mt-0.5">
@@ -162,7 +162,7 @@ export default function Settings() {
         <form onSubmit={handleSaveAllocations} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {CATEGORIES.map(category => (
-              <div key={category} className="flex items-center justify-between gap-2 p-2.5 border border-divider rounded bg-surface">
+              <div key={category} className="flex items-center justify-between gap-2 p-2.5 border border-divider rounded-lg bg-surface">
                 <span className="text-xs font-medium text-text">{category}</span>
                 <div className="flex items-center gap-1.5 w-24">
                   <input
@@ -215,7 +215,7 @@ export default function Settings() {
       <div className="border-t border-divider" />
 
       {/* Data Backup & Restore */}
-      <section className="space-y-4">
+      <section className="card p-5 space-y-4">
         <div className="border-b border-divider pb-2">
           <h2 className="section-heading">Data Backup & Restore</h2>
           <p className="text-xs text-muted mt-0.5">
@@ -224,14 +224,14 @@ export default function Settings() {
         </div>
 
         {importSuccess && (
-          <div className="p-3 bg-[#edf5f1] border border-[#c6e4d4] text-positive text-xs rounded flex items-center gap-2">
+          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 text-positive text-xs rounded-lg flex items-center gap-2">
             <Check size={14} strokeWidth={2} className="shrink-0" />
             <span>{importSuccess}</span>
           </div>
         )}
 
         {importError && (
-          <div className="p-3 bg-[#fdf2f1] border border-[#f5c7c2] text-negative text-xs rounded flex items-center gap-2">
+          <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-negative text-xs rounded-lg flex items-center gap-2">
             <AlertCircle size={14} strokeWidth={1.5} className="shrink-0" />
             <span>{importError}</span>
           </div>
@@ -239,7 +239,7 @@ export default function Settings() {
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {/* Export JSON */}
-          <div className="p-4 border border-divider rounded bg-surface flex flex-col justify-between space-y-3">
+          <div className="card p-4 flex flex-col justify-between space-y-3">
             <div>
               <p className="text-xs font-medium text-text mb-1">JSON Backup</p>
               <p className="text-xs text-muted leading-relaxed">
@@ -256,7 +256,7 @@ export default function Settings() {
           </div>
 
           {/* Export CSV */}
-          <div className="p-4 border border-divider rounded bg-surface flex flex-col justify-between space-y-3">
+          <div className="card p-4 flex flex-col justify-between space-y-3">
             <div>
               <p className="text-xs font-medium text-text mb-1">CSV Transactions</p>
               <p className="text-xs text-muted leading-relaxed">
@@ -273,7 +273,7 @@ export default function Settings() {
           </div>
 
           {/* Import JSON */}
-          <div className="p-4 border border-divider rounded bg-surface flex flex-col justify-between space-y-3">
+          <div className="card p-4 flex flex-col justify-between space-y-3">
             <div>
               <p className="text-xs font-medium text-text mb-1">Restore Database</p>
               <p className="text-xs text-muted leading-relaxed">
@@ -304,7 +304,7 @@ export default function Settings() {
           <p className="text-sm text-text leading-relaxed">
             Are you sure you want to restore data from <strong className="font-semibold">{importFileName}</strong>?
           </p>
-          <div className="p-3 bg-[#fdf2f1] border border-[#f5c7c2] rounded text-xs text-negative leading-relaxed">
+          <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 rounded-lg text-xs text-negative leading-relaxed">
             <strong>Warning:</strong> This action will permanently delete all current investments, transactions, and settings in your database and replace them with the backup data.
           </div>
           <div className="flex gap-2 justify-end pt-2">

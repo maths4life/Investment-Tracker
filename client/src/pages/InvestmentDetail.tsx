@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Minus, RefreshCw, Edit2, Trash2 } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import { useTheme } from '../context/ThemeContext';
 import { getInvestment, getTransactions, getInvestmentHistory, createTransaction, updateTransaction, deleteTransaction } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import Modal from '../components/Modal';
@@ -14,6 +15,8 @@ const RANGES = ['1M', '6M', '1Y', 'ALL'] as const;
 
 export default function InvestmentDetail() {
   const { id } = useParams<{ id: string }>();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const invId = parseInt(id ?? '', 10);
 
   const { data: inv, loading, error, refetch: refetchInv } = useApi<InvestmentDetail>(
@@ -90,7 +93,7 @@ export default function InvestmentDetail() {
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
             <p className="text-xs text-muted mb-0.5">{inv.category}</p>
-            <h1 className="text-[22px] font-medium text-text mb-1">{inv.name}</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-text mb-1">{inv.name}</h1>
             <div className="flex items-baseline gap-3 flex-wrap">
               <span className="text-2xl font-medium tabular-nums">{formatINR(inv.currentValue)}</span>
               <span className={`text-sm tabular-nums ${plClass(inv.profitLoss)}`}>
@@ -112,7 +115,7 @@ export default function InvestmentDetail() {
         </div>
 
         {/* Key stats row */}
-        <div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-0 border border-divider rounded">
+        <div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-0 card overflow-hidden">
           {[
             ['Total added', formatINR(inv.totalAdded), ''],
             ['Total withdrawn', formatINR(inv.totalWithdrawn), ''],
@@ -150,20 +153,20 @@ export default function InvestmentDetail() {
         ) : (
           <ResponsiveContainer width="100%" height={160}>
             <LineChart data={histData} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E8E8E8" vertical={false} />
-              <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#6B7280' }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-              <YAxis tick={{ fontSize: 11, fill: '#6B7280' }} tickLine={false} axisLine={false} width={72}
+              <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#1F1F23' : '#E5E7EB'} vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: isDark ? '#9CA3AF' : '#6B7280' }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+              <YAxis tick={{ fontSize: 11, fill: isDark ? '#9CA3AF' : '#6B7280' }} tickLine={false} axisLine={false} width={72}
                 tickFormatter={v => { const p = v * 100; if (Math.abs(p) >= 10_000_000) return `₹${(p/10_000_000).toFixed(1)}Cr`; if (Math.abs(p) >= 100_000) return `₹${(p/100_000).toFixed(0)}L`; return `₹${(p/1000).toFixed(0)}K`; }} />
               <Tooltip content={({ active, payload, label }) => {
                 if (!active || !payload?.length) return null;
                 return (
-                  <div className="bg-surface border border-divider rounded px-3 py-2 text-xs">
+                  <div className="bg-surface border border-divider rounded-lg px-3 py-2 text-xs shadow-lg">
                     <p className="text-muted mb-1">{label}</p>
                     <p className="font-medium">{formatINR(payload[0].value as number * 100)}</p>
                   </div>
                 );
               }} />
-              <Line type="monotone" dataKey="value" stroke="#7A9E7E" strokeWidth={2} dot={false} activeDot={{ r: 3 }} />
+              <Line type="monotone" dataKey="value" stroke="#10B981" strokeWidth={2} dot={false} activeDot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -173,7 +176,7 @@ export default function InvestmentDetail() {
       {isStocks && inv.holdings && inv.holdings.length > 0 && (
         <section>
           <h2 className="section-heading mb-3">Holdings</h2>
-          <div className="overflow-x-auto border border-divider rounded">
+          <div className="card overflow-x-auto">
             <table className="table-base w-full table-fixed">
               <thead>
                 <tr className="bg-fill/50">
@@ -251,8 +254,8 @@ export default function InvestmentDetail() {
                     <td className="text-muted whitespace-nowrap">{formatDate(tx.date)}</td>
                     <td>
                       <span className={`text-xs px-1.5 py-0.5 rounded ${
-                        tx.type === 'add' ? 'bg-[#edf5f1] text-positive' :
-                        tx.type === 'withdraw' ? 'bg-[#fdf2f1] text-negative' :
+                        tx.type === 'add' ? 'bg-emerald-50 dark:bg-emerald-950/50 text-positive' :
+                        tx.type === 'withdraw' ? 'bg-red-50 dark:bg-red-950/50 text-negative' :
                         'bg-fill text-muted'
                       }`}>
                         {tx.type === 'value_update' ? 'Value update' : tx.type.charAt(0).toUpperCase() + tx.type.slice(1)}
