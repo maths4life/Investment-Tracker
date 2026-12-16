@@ -9,7 +9,7 @@ import exportImportRouter from './routes/exportImport.js';
 import profilesRouter from './routes/profiles.js';
 import authRouter from './routes/auth.js';
 import { authMiddleware } from './middleware/auth.js';
-import { isDbConnectivityError, supabase } from './supabase.js';
+import { getReadySql, isDbConnectivityError, MissingDatabaseUrlError } from './neon.js';
 
 if (typeof process.loadEnvFile === 'function') {
   try {
@@ -23,20 +23,23 @@ app.use(express.json({ limit: '10mb' }));
 
 // Health check endpoints (root and /api/health)
 app.get('/', (_req, res) => {
-  res.json({ status: 'ok', message: 'Investment Tracker API is live and healthy (Supabase Backend)' });
+  res.json({ status: 'ok', message: 'Investment Tracker API is live and healthy (Neon PostgreSQL)' });
 });
 
 app.get('/api/health', async (_req, res) => {
   try {
-    const { error } = await supabase.from('settings').select('key').limit(1);
-    if (error) throw error;
-    res.json({ status: 'ok', db: 'connected' });
+    const sql = await getReadySql();
+    await sql`SELECT key FROM settings LIMIT 1`;
+    res.json({ status: 'ok', db: 'connected', provider: 'neon' });
   } catch (err) {
     if (isDbConnectivityError(err)) {
       res.status(503).json({
         status: 'degraded',
         error: 'Database connection failed',
-        message: 'Your Supabase database project is currently paused or unreachable. Please visit https://supabase.com/dashboard and click "Restore project".',
+        message:
+          err instanceof MissingDatabaseUrlError
+            ? err.message
+            : 'Unable to reach your Neon PostgreSQL database. Check your DATABASE_URL and network connection.',
       });
       return;
     }
@@ -45,7 +48,7 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-// Public auth routes (login, register)
+// Public auth / profile routes
 app.use('/api/auth', authRouter);
 app.use('/api/profiles', profilesRouter);
 
@@ -67,13 +70,17 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   if (isDbConnectivityError(err)) {
     res.status(503).json({
       error: 'Database connection failed',
-      message: 'Your Supabase database project is currently paused or unreachable. Please visit https://supabase.com/dashboard and click "Restore project".',
+      message:
+        err instanceof MissingDatabaseUrlError
+          ? err.message
+          : 'Unable to reach your Neon PostgreSQL database. Check your DATABASE_URL and network connection.',
     });
     return;
   }
-  const msg = typeof err === 'object' && err !== null && 'message' in err
-    ? String((err as { message: unknown }).message)
-    : String(err);
+  const msg =
+    typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : String(err);
   res.status(500).json({ error: 'Internal server error', message: msg });
 });
 

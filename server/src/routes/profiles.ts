@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getGlobalProfiles, saveGlobalProfiles, supabase, type StoredProfile } from '../supabase.js';
+import { getGlobalProfiles, getReadySql, saveGlobalProfiles, type StoredProfile } from '../neon.js';
 
 const router = Router();
 
@@ -11,33 +11,17 @@ const DEFAULT_PROFILES: ProfileItem[] = [
 ];
 
 async function getStoredProfiles(): Promise<ProfileItem[]> {
-  const { data, error } = await supabase
-    .from('settings')
-    .select('value')
-    .eq('user_id', '__global__')
-    .eq('key', 'profiles')
-    .maybeSingle();
+  const existing = await getGlobalProfiles();
+  if (existing.length > 0) return existing;
 
-  if (error) throw error;
-
-  if (data?.value) {
-    try {
-      const parsed = JSON.parse(data.value);
-      if (Array.isArray(parsed)) return parsed;
-    } catch {}
-  }
-
-  // If not yet saved in settings, check for existing user_ids in investments
-  const { data: invRows, error: invErr } = await supabase
-    .from('investments')
-    .select('user_id');
-
-  if (invErr) throw invErr;
+  const sql = await getReadySql();
+  const invRows = await sql`SELECT DISTINCT user_id FROM investments`;
 
   const existingUserIds = new Set<string>();
-  for (const row of invRows || []) {
-    if (row.user_id && row.user_id !== '__global__') {
-      existingUserIds.add(row.user_id);
+  for (const row of invRows) {
+    const uid = String(row.user_id || '');
+    if (uid && uid !== '__global__') {
+      existingUserIds.add(uid);
     }
   }
 
@@ -58,7 +42,7 @@ async function getStoredProfiles(): Promise<ProfileItem[]> {
   return combined;
 }
 
-// GET /api/profiles - Get all accounts/profiles from Supabase cloud
+// GET /api/profiles - Get all accounts/profiles from Neon PostgreSQL
 router.get('/', async (_req, res, next) => {
   try {
     const profiles = await getStoredProfiles();
@@ -107,16 +91,13 @@ router.delete('/:id', async (req, res, next) => {
     const updated = profiles.filter(p => p.id.toLowerCase() !== profileId.toLowerCase());
     await saveGlobalProfiles(updated);
 
-    const results = await Promise.all([
-      supabase.from('holdings_prices').delete().eq('user_id', profileId),
-      supabase.from('transactions').delete().eq('user_id', profileId),
-      supabase.from('investments').delete().eq('user_id', profileId),
-      supabase.from('settings').delete().eq('user_id', profileId),
+    const sql = await getReadySql();
+    await sql.transaction(txn => [
+      txn`DELETE FROM holdings_prices WHERE user_id = ${profileId}`,
+      txn`DELETE FROM transactions WHERE user_id = ${profileId}`,
+      txn`DELETE FROM investments WHERE user_id = ${profileId}`,
+      txn`DELETE FROM settings WHERE user_id = ${profileId}`,
     ]);
-
-    for (const r of results) {
-      if (r.error) throw r.error;
-    }
 
     res.json({ success: true, message: `Profile ${profileId} deleted successfully.` });
   } catch (err) {

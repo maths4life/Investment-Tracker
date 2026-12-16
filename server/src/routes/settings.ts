@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { getGlobalProfiles, saveGlobalProfiles, supabase } from '../supabase.js';
+import { getGlobalProfiles, getReadySql, saveGlobalProfiles } from '../neon.js';
 
 const router = Router();
 
@@ -10,15 +10,17 @@ const SettingsSchema = z.record(z.string());
 router.get('/', async (req, res, next) => {
   try {
     const userId = req.userId;
-    const { data: rows, error } = await supabase
-      .from('settings')
-      .select('key, value')
-      .eq('user_id', userId);
-
-    if (error) throw error;
+    const sql = await getReadySql();
+    const rows = await sql`
+      SELECT key, value
+      FROM settings
+      WHERE user_id = ${userId}
+    `;
 
     const settings: Record<string, string> = {};
-    for (const row of rows || []) settings[row.key] = row.value;
+    for (const row of rows) {
+      settings[String(row.key)] = String(row.value);
+    }
     res.json(settings);
   } catch (err) {
     next(err);
@@ -35,29 +37,30 @@ router.put('/', async (req, res, next) => {
       return;
     }
 
-    const upserts = Object.entries(parsed.data).map(([key, value]) => ({
-      user_id: userId,
-      key,
-      value,
-    }));
+    const sql = await getReadySql();
+    const entries = Object.entries(parsed.data);
 
-    if (upserts.length > 0) {
-      const { error } = await supabase
-        .from('settings')
-        .upsert(upserts, { onConflict: 'user_id,key' });
-
-      if (error) throw error;
+    if (entries.length > 0) {
+      await sql.transaction(txn =>
+        entries.map(([key, value]) => txn`
+          INSERT INTO settings (user_id, key, value)
+          VALUES (${userId}, ${key}, ${value})
+          ON CONFLICT (user_id, key)
+          DO UPDATE SET value = EXCLUDED.value
+        `)
+      );
     }
 
-    const { data: rows, error: fetchErr } = await supabase
-      .from('settings')
-      .select('key, value')
-      .eq('user_id', userId);
-
-    if (fetchErr) throw fetchErr;
+    const rows = await sql`
+      SELECT key, value
+      FROM settings
+      WHERE user_id = ${userId}
+    `;
 
     const settings: Record<string, string> = {};
-    for (const row of rows || []) settings[row.key] = row.value;
+    for (const row of rows) {
+      settings[String(row.key)] = String(row.value);
+    }
     res.json(settings);
   } catch (err) {
     next(err);
@@ -68,16 +71,14 @@ router.put('/', async (req, res, next) => {
 router.delete('/account', async (req, res, next) => {
   try {
     const userId = req.userId;
-    const results = await Promise.all([
-      supabase.from('holdings_prices').delete().eq('user_id', userId),
-      supabase.from('transactions').delete().eq('user_id', userId),
-      supabase.from('investments').delete().eq('user_id', userId),
-      supabase.from('settings').delete().eq('user_id', userId),
-    ]);
+    const sql = await getReadySql();
 
-    for (const r of results) {
-      if (r.error) throw r.error;
-    }
+    await sql.transaction(txn => [
+      txn`DELETE FROM holdings_prices WHERE user_id = ${userId}`,
+      txn`DELETE FROM transactions WHERE user_id = ${userId}`,
+      txn`DELETE FROM investments WHERE user_id = ${userId}`,
+      txn`DELETE FROM settings WHERE user_id = ${userId}`,
+    ]);
 
     const profiles = await getGlobalProfiles();
     if (profiles.length > 0) {

@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { supabase } from '../supabase.js';
-import { computeMetrics, type TxRow } from '../calculations.js';
-import { getAllTxsForInvestment } from '../helpers.js';
+import { getReadySql } from '../neon.js';
+import { computeMetrics } from '../calculations.js';
+import { getAllTxsForInvestment, normalizeTxRow } from '../helpers.js';
 
 const router = Router();
 
@@ -45,35 +45,30 @@ async function validateBusinessRules(
   return null;
 }
 
-interface DbTxRow {
-  id: number;
-  investment_id: number;
-  type: string;
-  date: string;
-  amount: number;
-  note: string | null;
-  stock_name: string | null;
-  shares: number | null;
-  price_per_share: number | null;
-  created_at: string;
-}
-
 // PATCH /api/transactions/:id
 router.patch('/:id', async (req, res, next) => {
   try {
     const userId = req.userId;
     const id = parseInt(req.params.id, 10);
-    if (isNaN(id)) { res.status(400).json({ error: 'Invalid id' }); return; }
+    if (isNaN(id)) {
+      res.status(400).json({ error: 'Invalid id' });
+      return;
+    }
 
-    const { data: existing, error: fetchErr } = await supabase
-      .from('transactions')
-      .select('*')
-      .eq('id', id)
-      .eq('user_id', userId)
-      .maybeSingle();
+    const sql = await getReadySql();
+    const existingRows = await sql`
+      SELECT id, user_id, investment_id, type, to_char(date, 'YYYY-MM-DD') AS date,
+             amount, note, stock_name, shares, price_per_share, created_at
+      FROM transactions
+      WHERE id = ${id} AND user_id = ${userId}
+      LIMIT 1
+    `;
 
-    if (fetchErr) throw fetchErr;
-    if (!existing) { res.status(404).json({ error: 'Not found' }); return; }
+    if (existingRows.length === 0) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const existing = normalizeTxRow(existingRows[0]);
 
     const parsed = UpdateTxSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -84,40 +79,42 @@ router.patch('/:id', async (req, res, next) => {
     const merged = {
       type: parsed.data.type ?? existing.type,
       date: parsed.data.date ?? existing.date,
-      amount: parsed.data.amount ?? Number(existing.amount),
+      amount: parsed.data.amount ?? existing.amount,
       note: 'note' in parsed.data ? parsed.data.note : existing.note,
       stock_name: 'stock_name' in parsed.data ? parsed.data.stock_name : existing.stock_name,
-      shares: 'shares' in parsed.data ? parsed.data.shares : (existing.shares != null ? Number(existing.shares) : null),
-      price_per_share: 'price_per_share' in parsed.data ? parsed.data.price_per_share : (existing.price_per_share != null ? Number(existing.price_per_share) : null),
+      shares: 'shares' in parsed.data ? parsed.data.shares : existing.shares,
+      price_per_share:
+        'price_per_share' in parsed.data ? parsed.data.price_per_share : existing.price_per_share,
     };
 
-    const bizError = await validateBusinessRules(merged.type, merged.date, merged.amount, existing.investment_id, userId, id);
-    if (bizError) { res.status(422).json({ error: bizError }); return; }
+    const bizError = await validateBusinessRules(
+      merged.type,
+      merged.date,
+      merged.amount,
+      existing.investment_id,
+      userId,
+      id
+    );
+    if (bizError) {
+      res.status(422).json({ error: bizError });
+      return;
+    }
 
-    const { data: updated, error } = await supabase
-      .from('transactions')
-      .update({
-        type: merged.type,
-        date: merged.date,
-        amount: merged.amount,
-        note: merged.note ?? null,
-        stock_name: merged.stock_name ?? null,
-        shares: merged.shares ?? null,
-        price_per_share: merged.price_per_share ?? null,
-      })
-      .eq('id', id)
-      .eq('user_id', userId)
-      .select()
-      .single();
+    const updatedRows = await sql`
+      UPDATE transactions
+      SET type = ${merged.type},
+          date = ${merged.date}::date,
+          amount = ${merged.amount},
+          note = ${merged.note ?? null},
+          stock_name = ${merged.stock_name ?? null},
+          shares = ${merged.shares ?? null},
+          price_per_share = ${merged.price_per_share ?? null}
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING id, user_id, investment_id, type, to_char(date, 'YYYY-MM-DD') AS date,
+                amount, note, stock_name, shares, price_per_share, created_at
+    `;
 
-    if (error) throw error;
-
-    res.json({
-      ...updated,
-      amount: Number(updated.amount),
-      price_per_share: updated.price_per_share != null ? Number(updated.price_per_share) : null,
-      shares: updated.shares != null ? Number(updated.shares) : null,
-    });
+    res.json(normalizeTxRow(updatedRows[0]));
   } catch (err) {
     next(err);
   }
@@ -128,15 +125,17 @@ router.delete('/:id', async (req, res, next) => {
   try {
     const userId = req.userId;
     const id = parseInt(req.params.id, 10);
-    if (isNaN(id)) { res.status(400).json({ error: 'Invalid id' }); return; }
+    if (isNaN(id)) {
+      res.status(400).json({ error: 'Invalid id' });
+      return;
+    }
 
-    const { error } = await supabase
-      .from('transactions')
-      .delete()
-      .eq('id', id)
-      .eq('user_id', userId);
+    const sql = await getReadySql();
+    await sql`
+      DELETE FROM transactions
+      WHERE id = ${id} AND user_id = ${userId}
+    `;
 
-    if (error) throw error;
     res.status(204).end();
   } catch (err) {
     next(err);

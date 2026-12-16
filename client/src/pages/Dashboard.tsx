@@ -693,7 +693,7 @@ export default function Dashboard() {
                       {formatCompact(activeSlice ? activeSlice.currentValue : totalValue)}
                     </span>
                     <span className="text-[11px] font-medium text-muted tabular-nums">
-                      {activeSlice ? `${activeSlice.pct.toFixed(1)}%` : '100%'}
+                      {activeSlice ? `${(activeSlice.pct * 100).toFixed(1)}%` : '100%'}
                     </span>
                   </div>
                 </div>
@@ -703,6 +703,7 @@ export default function Dashboard() {
                   {allocation.map(item => {
                     const targetPct = targetAllocation?.[item.category];
                     const highlighted = activeCategory === item.category;
+                    const actualPct = item.pct * 100;
                     return (
                       <button
                         key={item.category}
@@ -723,7 +724,7 @@ export default function Dashboard() {
                             {item.category}
                           </span>
                           <span className="tabular-nums text-muted">
-                            <strong className="font-semibold text-text">{item.pct.toFixed(1)}%</strong>
+                            <strong className="font-semibold text-text">{actualPct.toFixed(1)}%</strong>
                             {typeof targetPct === 'number' && targetPct > 0 && (
                               <span className="ml-1 text-[11px]">/ {targetPct}%</span>
                             )}
@@ -733,7 +734,7 @@ export default function Dashboard() {
                           <div
                             className="h-full rounded-full transition-all"
                             style={{
-                              width: `${Math.min(100, Math.max(2, item.pct))}%`,
+                              width: `${Math.min(100, Math.max(2, actualPct))}%`,
                               backgroundColor: categoryColor(item.category),
                             }}
                           />

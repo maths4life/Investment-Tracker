@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { supabase } from '../supabase.js';
+import { getReadySql } from '../neon.js';
 import {
   computeMetrics,
   computePortfolioHistory,
@@ -7,7 +7,12 @@ import {
   type TxRow,
   type InvestmentTxSet,
 } from '../calculations.js';
-import { getAllTxsForInvestment, type InvestmentRow } from '../helpers.js';
+import {
+  getAllTxsForUser,
+  normalizeInvestmentRow,
+  normalizeTxRow,
+  type InvestmentRow,
+} from '../helpers.js';
 
 const router = Router();
 
@@ -15,14 +20,34 @@ router.get('/', async (req, res, next) => {
   try {
     const userId = req.userId;
     const today = new Date();
+    const sql = await getReadySql();
 
-    const { data: investmentsData, error: invError } = await supabase
-      .from('investments')
-      .select('*')
-      .eq('user_id', userId);
+    const [investmentsRaw, txByInv, recentRaw, targetRows] = await Promise.all([
+      sql`
+        SELECT id, user_id, name, category, created_at
+        FROM investments
+        WHERE user_id = ${userId}
+      `,
+      getAllTxsForUser(userId),
+      sql`
+        SELECT t.id, t.user_id, t.investment_id, t.type, to_char(t.date, 'YYYY-MM-DD') AS date,
+               t.amount, t.note, t.stock_name, t.shares, t.price_per_share, t.created_at,
+               i.name AS investment_name, i.category AS category
+        FROM transactions t
+        JOIN investments i ON i.id = t.investment_id
+        WHERE t.user_id = ${userId}
+        ORDER BY t.date DESC, t.id DESC
+        LIMIT 8
+      `,
+      sql`
+        SELECT value
+        FROM settings
+        WHERE user_id = ${userId} AND key = 'target_allocation'
+        LIMIT 1
+      `,
+    ]);
 
-    if (invError) throw invError;
-    const investments = (investmentsData || []) as InvestmentRow[];
+    const investments: InvestmentRow[] = investmentsRaw.map(r => normalizeInvestmentRow(r));
 
     let totalAdded = 0;
     let totalWithdrawn = 0;
@@ -34,7 +59,7 @@ router.get('/', async (req, res, next) => {
     const updateDueList: { id: number; name: string; daysSince: number | null }[] = [];
 
     for (const inv of investments) {
-      const txs = await getAllTxsForInvestment(inv.id, userId);
+      const txs = txByInv.get(inv.id) ?? [];
       allTxs.push(...txs);
       const metrics = computeMetrics(txs, today);
       perInvMetrics.push({ inv, metrics, txs });
@@ -48,7 +73,6 @@ router.get('/', async (req, res, next) => {
       cat.added += metrics.totalAdded;
       cat.currentValue += metrics.currentValue;
 
-      // Update due check
       if (metrics.currentValue > 0) {
         const valueUpdates = txs.filter(t => t.type === 'value_update');
         const lastVU = valueUpdates.sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -56,7 +80,11 @@ router.get('/', async (req, res, next) => {
           ? (today.getTime() - new Date(lastVU.date + 'T00:00:00').getTime()) / 86400000
           : null;
         if (daysSince === null || daysSince > 30) {
-          updateDueList.push({ id: inv.id, name: inv.name, daysSince: daysSince !== null ? Math.floor(daysSince) : null });
+          updateDueList.push({
+            id: inv.id,
+            name: inv.name,
+            daysSince: daysSince !== null ? Math.floor(daysSince) : null,
+          });
         }
       }
     }
@@ -87,38 +115,17 @@ router.get('/', async (req, res, next) => {
     const best = performers[0] ?? null;
     const worst = performers[performers.length - 1] ?? null;
 
-    // Recent 8 transactions
-    const { data: rawRecentTxs, error: recentErr } = await supabase
-      .from('transactions')
-      .select('*, investments(name, category)')
-      .eq('user_id', userId)
-      .order('date', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(8);
-
-    if (recentErr) throw recentErr;
-
-    const recentTxs = (rawRecentTxs || []).map((t: any) => ({
-      ...t,
-      amount: Number(t.amount),
-      investment_name: t.investments?.name || '',
-      category: t.investments?.category || '',
+    const recentTxs = recentRaw.map((t: Record<string, any>) => ({
+      ...normalizeTxRow(t),
+      investment_name: String(t.investment_name || ''),
+      category: String(t.category || ''),
     }));
 
-    // Settings: target allocation
-    const { data: targetRow, error: targetErr } = await supabase
-      .from('settings')
-      .select('value')
-      .eq('user_id', userId)
-      .eq('key', 'target_allocation')
-      .maybeSingle();
-
-    if (targetErr) throw targetErr;
-
     let targetAllocation: Record<string, number> = {};
-    if (targetRow?.value) {
+    const targetVal = targetRows[0]?.value as string | undefined;
+    if (targetVal) {
       try {
-        targetAllocation = JSON.parse(targetRow.value);
+        targetAllocation = JSON.parse(targetVal);
       } catch {}
     }
 
@@ -148,36 +155,43 @@ router.get('/history', async (req, res, next) => {
     const range = (req.query.range as string) || 'ALL';
     const today = new Date();
     const toDate = today.toISOString().slice(0, 10);
+    const sql = await getReadySql();
 
-    const { data: investmentsData, error: invErr } = await supabase
-      .from('investments')
-      .select('*')
-      .eq('user_id', userId);
+    const [investmentsRaw, txByInv] = await Promise.all([
+      sql`
+        SELECT id, user_id, name, category, created_at
+        FROM investments
+        WHERE user_id = ${userId}
+      `,
+      getAllTxsForUser(userId),
+    ]);
 
-    if (invErr) throw invErr;
-
-    const investments = (investmentsData || []) as InvestmentRow[];
-    const sets: InvestmentTxSet[] = await Promise.all(
-      investments.map(async inv => ({
-        investmentId: inv.id,
-        txs: await getAllTxsForInvestment(inv.id, userId),
-      }))
-    );
+    const investments = investmentsRaw.map(r => normalizeInvestmentRow(r));
+    const sets: InvestmentTxSet[] = investments.map(inv => ({
+      investmentId: inv.id,
+      txs: txByInv.get(inv.id) ?? [],
+    }));
 
     const allTxs = sets.flatMap(s => s.txs);
-    if (allTxs.length === 0) { res.json([]); return; }
+    if (allTxs.length === 0) {
+      res.json([]);
+      return;
+    }
 
-    const earliestDate = allTxs.reduce((min, t) => t.date < min ? t.date : min, allTxs[0].date);
+    const earliestDate = allTxs.reduce((min, t) => (t.date < min ? t.date : min), allTxs[0].date);
 
     let fromDate: string;
     if (range === '1M') {
-      const d = new Date(today); d.setMonth(d.getMonth() - 1);
+      const d = new Date(today);
+      d.setMonth(d.getMonth() - 1);
       fromDate = d.toISOString().slice(0, 10);
     } else if (range === '6M') {
-      const d = new Date(today); d.setMonth(d.getMonth() - 6);
+      const d = new Date(today);
+      d.setMonth(d.getMonth() - 6);
       fromDate = d.toISOString().slice(0, 10);
     } else if (range === '1Y') {
-      const d = new Date(today); d.setFullYear(d.getFullYear() - 1);
+      const d = new Date(today);
+      d.setFullYear(d.getFullYear() - 1);
       fromDate = d.toISOString().slice(0, 10);
     } else {
       fromDate = earliestDate;
@@ -187,7 +201,6 @@ router.get('/history', async (req, res, next) => {
 
     const history = computePortfolioHistory(sets, fromDate, toDate, today);
 
-    // Downsample for large ranges
     const maxPoints = 200;
     if (history.length > maxPoints) {
       const step = Math.ceil(history.length / maxPoints);
