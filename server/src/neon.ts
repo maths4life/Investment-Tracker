@@ -30,12 +30,40 @@ function resolveDatabaseUrl(): string {
     }
   }
 
-  const url = (
-    process.env.DATABASE_URL ||
-    process.env.POSTGRES_URL ||
-    process.env.NEON_DATABASE_URL ||
-    ''
-  ).trim();
+  const candidateKeys = [
+    'DATABASE_URL',
+    'POSTGRES_URL',
+    'NEON_DATABASE_URL',
+    'POSTGRES_PRISMA_URL',
+    'DATABASE_URL_UNPOOLED',
+    'POSTGRES_URL_NON_POOLING',
+    'STORAGE_DATABASE_URL',
+    'STORAGE_POSTGRES_URL',
+  ];
+
+  let rawUrl = '';
+  for (const key of candidateKeys) {
+    const val = process.env[key]?.trim();
+    if (val) {
+      rawUrl = val;
+      break;
+    }
+  }
+
+  if (!rawUrl) {
+    for (const [key, val] of Object.entries(process.env)) {
+      if (!val) continue;
+      if (/(?:_DATABASE_URL|_POSTGRES_URL|^POSTGRES_.*_URL)$/i.test(key)) {
+        const cleaned = val.trim().replace(/^['"]|['"]$/g, '');
+        if (/^postgres(?:ql)?:\/\//i.test(cleaned)) {
+          rawUrl = cleaned;
+          break;
+        }
+      }
+    }
+  }
+
+  const url = rawUrl.replace(/^psql\s+['"]?|['"]$/g, '').trim();
 
   if (!url) {
     throw new MissingDatabaseUrlError();
@@ -99,13 +127,27 @@ export const SCHEMA_STATEMENTS = [
 ] as const;
 
 /**
- * Runs idempotent table & index creation once per cold start before querying.
+ * Runs idempotent table & index creation once per cold start before querying,
+ * using a transaction-scoped advisory lock so parallel requests cannot collide.
  */
 export async function ensureSchema(): Promise<void> {
   const sql = getSql();
   if (!schemaReadyPromise) {
     schemaReadyPromise = (async () => {
-      await sql.transaction(txn => SCHEMA_STATEMENTS.map(stmt => txn.query(stmt)));
+      const check = await sql`
+        SELECT
+          to_regclass('investments') AS inv,
+          to_regclass('transactions') AS tx,
+          to_regclass('settings') AS st,
+          to_regclass('holdings_prices') AS hp
+      `;
+      const row = check[0];
+      if (row?.inv && row?.tx && row?.st && row?.hp) return;
+
+      await sql.transaction(txn => [
+        txn.query('SELECT pg_advisory_xact_lock(73491823)'),
+        ...SCHEMA_STATEMENTS.map(stmt => txn.query(stmt)),
+      ]);
     })().catch(err => {
       schemaReadyPromise = null;
       throw err;
