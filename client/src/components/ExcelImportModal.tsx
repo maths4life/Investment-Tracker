@@ -24,6 +24,7 @@ import {
   type RowKind,
   type SheetData,
   type SheetLayoutMode,
+  buildSheetData,
 } from '../lib/excelParser';
 
 interface ExcelImportModalProps {
@@ -125,6 +126,15 @@ export default function ExcelImportModal({
     });
   };
 
+  const handleHeaderRowChange = (newHeaderRowIdx: number) => {
+    if (!activeSheet) return;
+    const rebuilt = buildSheetData(activeSheet.name, activeSheet.allRows, newHeaderRowIdx);
+    if (!rebuilt) return;
+    const updatedSheets = sheets.map(s => (s.name === activeSheet.name ? rebuilt : s));
+    setSheets(updatedSheets);
+    rebuildPreview(updatedSheets, selectedSheet, layoutOverride, rebuilt.mapping);
+  };
+
   const updateRow = (rowId: string, patch: Partial<ParsedPreviewRow>) => {
     setPreviewRows(prev =>
       prev.map(r => (r.rowId === rowId ? { ...r, ...patch } : r))
@@ -221,7 +231,7 @@ export default function ExcelImportModal({
               <span>{fileName ? 'Choose another' : 'Upload File'}</span>
               <input
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv"
                 className="hidden"
                 onChange={handleFileChange}
               />
@@ -277,6 +287,32 @@ export default function ExcelImportModal({
                   <option value="pivot">Dates Across Columns (Matrix)</option>
                 </select>
               </div>
+
+              {selectedSheet !== '__ALL__' && activeSheet.allRows.length > 1 && (
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">Header Row</label>
+                  <select
+                    className="select text-xs py-1.5"
+                    value={activeSheet.headerRowIndex}
+                    onChange={e => handleHeaderRowChange(Number(e.target.value))}
+                  >
+                    {activeSheet.allRows.slice(0, 25).map((row, idx) => {
+                      const nonEmpty = row.filter(
+                        c => c !== null && c !== undefined && String(c).trim() !== ''
+                      ).length;
+                      const previewCell = row.find(
+                        c => c !== null && c !== undefined && String(c).trim() !== ''
+                      );
+                      const snippet = previewCell ? String(previewCell).trim().slice(0, 18) : 'empty';
+                      return (
+                        <option key={idx} value={idx}>
+                          Row {idx + 1} ({nonEmpty} cols: {snippet})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
 
               {selectedSheet !== '__ALL__' && (
                 <>
@@ -340,7 +376,9 @@ export default function ExcelImportModal({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-medium text-muted mb-1">Amount Column</label>
+                        <label className="block text-[11px] font-medium text-muted mb-1">
+                          Amount / Invested Col
+                        </label>
                         <select
                           className="select text-xs py-1.5"
                           value={activeSheet.mapping.amountCol}
@@ -352,11 +390,76 @@ export default function ExcelImportModal({
                           ))}
                         </select>
                       </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-muted mb-1">
+                          Current Value Col (optional)
+                        </label>
+                        <select
+                          className="select text-xs py-1.5"
+                          value={activeSheet.mapping.currentValueCol}
+                          onChange={e => handleMappingChange('currentValueCol', Number(e.target.value))}
+                        >
+                          <option value={-1}>— None —</option>
+                          {activeSheet.headers.map((h, i) => (
+                            <option key={i} value={i}>{h}</option>
+                          ))}
+                        </select>
+                      </div>
                     </>
                   )}
                 </>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Fallback when sheets loaded but no rows matched */}
+        {sheets.length > 0 && activeSheet && previewRows.length === 0 && (
+          <div className="space-y-3 p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20 text-xs">
+            <div className="font-medium text-amber-800 dark:text-amber-300">
+              Loaded sheet &ldquo;{activeSheet.name}&rdquo; ({activeSheet.allRows.length} raw rows),
+              but couldn&rsquo;t auto-detect entries from header row {activeSheet.headerRowIndex + 1}.
+            </div>
+            <div className="text-muted">
+              Try picking a different <strong>Header Row</strong>, switching <strong>Sheet Layout</strong>{' '}
+              between <em>Row per Entry</em> and <em>Dates Across Columns</em>, or manually selecting your{' '}
+              <strong>Amount / Invested Col</strong> above. Here are the first raw rows found in this sheet:
+            </div>
+            {activeSheet.allRows.length > 0 && (() => {
+              const previewSlice = activeSheet.allRows.slice(0, 6);
+              const maxCols = Math.min(8, Math.max(1, ...previewSlice.map(r => r.length)));
+              return (
+                <div className="overflow-x-auto rounded-lg border border-divider bg-background">
+                  <table className="table-base text-[11px]">
+                    <tbody>
+                      {previewSlice.map((rawRow, rIdx) => (
+                        <tr
+                          key={rIdx}
+                          className={
+                            rIdx === activeSheet.headerRowIndex ? 'bg-primary/10 font-semibold' : ''
+                          }
+                        >
+                          <td className="text-muted font-mono whitespace-nowrap w-14">
+                            Row {rIdx + 1}
+                          </td>
+                          {Array.from({ length: maxCols }).map((_, cIdx) => {
+                            const cell = rawRow[cIdx];
+                            return (
+                              <td key={cIdx} className="max-w-[140px] truncate">
+                                {cell === null || cell === undefined || String(cell).trim() === ''
+                                  ? '—'
+                                  : String(cell).trim()}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
         )}
 
