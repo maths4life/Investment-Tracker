@@ -129,6 +129,24 @@ router.patch('/:id', async (req, res, next) => {
   }
 });
 
+// DELETE /api/investments
+router.delete('/', async (req, res, next) => {
+  try {
+    const userId = req.userId;
+    const sql = await getReadySql();
+
+    await sql.transaction(txn => [
+      txn`DELETE FROM holdings_prices WHERE user_id = ${userId}`,
+      txn`DELETE FROM transactions WHERE user_id = ${userId}`,
+      txn`DELETE FROM investments WHERE user_id = ${userId}`,
+    ]);
+
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 // DELETE /api/investments/:id
 router.delete('/:id', async (req, res, next) => {
   try {

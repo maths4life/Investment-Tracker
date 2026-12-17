@@ -137,6 +137,21 @@ router.patch('/:id', async (req, res, next) => {
   }
 });
 
+// DELETE /api/expenses
+router.delete('/', async (req, res, next) => {
+  try {
+    const userId = req.userId;
+    const sql = await getReadySql();
+    await sql`
+      DELETE FROM expenses
+      WHERE user_id = ${userId}
+    `;
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 // DELETE /api/expenses/:id
 router.delete('/:id', async (req, res, next) => {
   try {

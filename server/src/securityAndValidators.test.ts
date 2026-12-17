@@ -117,4 +117,13 @@ describe('Security middleware & Express hardening', () => {
     expect(authRes.status).toBe(404);
     expect(profRes.status).toBe(404);
   });
+
+  it('registers DELETE /api/investments and DELETE /api/expenses collection routes', async () => {
+    const [invRes, expRes] = await Promise.all([
+      fetch(`${baseUrl}/api/investments`, { method: 'DELETE' }),
+      fetch(`${baseUrl}/api/expenses`, { method: 'DELETE' }),
+    ]);
+    expect(invRes.status).not.toBe(404);
+    expect(expRes.status).not.toBe(404);
+  });
 });

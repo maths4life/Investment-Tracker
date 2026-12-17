@@ -2,7 +2,7 @@ import { useState, useEffect, lazy, Suspense } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, MoreHorizontal, Trash2, ChevronDown, FileSpreadsheet, AlertCircle } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { getInvestments, createInvestment, deleteInvestment } from '../lib/api';
+import { getInvestments, createInvestment, deleteInvestment, deleteAllInvestments } from '../lib/api';
 import { useApi } from '../hooks/useApi';
 import Modal from '../components/Modal';
 import { formatINR, formatPL, formatReturn, formatXIRR, formatDate, plClass, returnClass } from '../lib/format';
@@ -25,6 +25,8 @@ export default function Investments() {
   const [excelOpen, setExcelOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<InvestmentWithMetrics | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,6 +86,21 @@ export default function Investments() {
     }
   };
 
+  const handleDeleteAll = async () => {
+    setDeletingAll(true);
+    setActionError(null);
+    try {
+      await deleteAllInvestments();
+      setDeleteAllOpen(false);
+      refetch();
+    } catch (e: unknown) {
+      setActionError(e instanceof Error ? e.message : 'Delete all failed');
+      setDeleteAllOpen(false);
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+
   const SortIcon = ({ k }: { k: SortKey }) => (
     sortKey === k ? <ChevronDown size={12} className={`inline ml-0.5 ${sortDir === 'asc' ? 'rotate-180' : ''}`} /> : null
   );
@@ -93,7 +110,13 @@ export default function Investments() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight text-text">Investments</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {investments.length > 0 && (
+            <button type="button" className="btn btn-danger gap-1.5" onClick={() => setDeleteAllOpen(true)}>
+              <Trash2 size={14} strokeWidth={1.5} />
+              Delete All
+            </button>
+          )}
           <button type="button" className="btn gap-1.5" onClick={() => setExcelOpen(true)}>
             <FileSpreadsheet size={14} strokeWidth={1.5} />
             Import Excel
@@ -243,6 +266,35 @@ export default function Investments() {
           <button className="btn btn-danger" onClick={handleDelete} disabled={deleting}>
             {deleting ? 'Deleting...' : 'Delete'}
           </button>
+        </div>
+      </Modal>
+
+      {/* Delete All Confirmation Modal */}
+      <Modal open={deleteAllOpen} onClose={() => setDeleteAllOpen(false)} title="Delete All Holdings">
+        <div className="space-y-4">
+          <p className="text-sm text-text leading-relaxed">
+            Delete all <strong>{investments.length}</strong>{' '}
+            {investments.length === 1 ? 'holding' : 'holdings'}? This will permanently remove all
+            investments, transactions, and stock price records. This cannot be undone.
+          </p>
+          <div className="flex gap-2 justify-end">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setDeleteAllOpen(false)}
+              disabled={deletingAll}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={handleDeleteAll}
+              disabled={deletingAll}
+            >
+              {deletingAll ? 'Deleting...' : 'Delete All Holdings'}
+            </button>
+          </div>
         </div>
       </Modal>
 

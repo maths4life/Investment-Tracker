@@ -25,6 +25,7 @@ import {
   createExpense,
   updateExpense,
   deleteExpense,
+  deleteAllExpenses,
 } from '../lib/api';
 import Modal from '../components/Modal';
 
@@ -63,6 +64,8 @@ export default function Expenses() {
   const [editing, setEditing] = useState<Expense | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
   const [excelOpen, setExcelOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -115,6 +118,21 @@ export default function Expenses() {
     }
   };
 
+  const handleDeleteAll = async () => {
+    setDeletingAll(true);
+    setActionError(null);
+    try {
+      await deleteAllExpenses();
+      setDeleteAllOpen(false);
+      refetch();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete all expenses');
+      setDeleteAllOpen(false);
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+
   if (loading && !data) {
     return <div className="text-muted text-sm">Loading expenses...</div>;
   }
@@ -140,7 +158,17 @@ export default function Expenses() {
             Track one-time spending and automatically project recurring bills & EMIs
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {expenses.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDeleteAllOpen(true)}
+              className="btn btn-danger gap-1.5"
+            >
+              <Trash2 size={14} />
+              <span>Delete All</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setExcelOpen(true)}
@@ -510,6 +538,39 @@ export default function Expenses() {
               onClick={handleDelete}
             >
               {deleting ? 'Deleting...' : 'Delete'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Delete All Confirmation Modal */}
+      <Modal
+        open={deleteAllOpen}
+        onClose={() => setDeleteAllOpen(false)}
+        title="Delete All Expenses"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-text leading-relaxed">
+            Delete all <strong>{expenses.length}</strong> expense{' '}
+            {expenses.length === 1 ? 'entry' : 'entries'}? This will permanently remove all
+            one-time and recurring expense records. This cannot be undone.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setDeleteAllOpen(false)}
+              disabled={deletingAll}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={deletingAll}
+              onClick={handleDeleteAll}
+            >
+              {deletingAll ? 'Deleting...' : 'Delete All Expenses'}
             </button>
           </div>
         </div>

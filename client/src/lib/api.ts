@@ -60,6 +60,8 @@ export const updateInvestment = (id: number, data: Partial<{ name: string; categ
   request<import('../types').InvestmentDetail>(`/investments/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteInvestment = (id: number) =>
   request<void>(`/investments/${id}`, { method: 'DELETE' });
+export const deleteAllInvestments = () =>
+  request<void>('/investments', { method: 'DELETE' });
 export const getInvestmentHistory = (id: number, range: string) =>
   request<import('../types').PortfolioPoint[]>(`/investments/${id}/history?range=${range}`);
 
@@ -100,6 +102,8 @@ export const updateExpense = (
   });
 export const deleteExpense = (id: number) =>
   request<void>(`/expenses/${id}`, { method: 'DELETE' });
+export const deleteAllExpenses = () =>
+  request<void>('/expenses', { method: 'DELETE' });
 
 // Export / Import
 export const exportJSON = () => window.open('/api/export/json', '_blank');
