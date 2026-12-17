@@ -5,6 +5,11 @@ import {
   Download,
   AlertTriangle,
   Check,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  Send,
+  Sparkles,
 } from 'lucide-react';
 import Modal from './Modal';
 import { importExcel } from '../lib/api';
@@ -44,6 +49,9 @@ export default function ExcelImportModal({
   const [layoutOverride, setLayoutOverride] = useState<SheetLayoutMode | 'auto'>('auto');
   const [previewRows, setPreviewRows] = useState<ParsedPreviewRow[]>([]);
   const [parseError, setParseError] = useState('');
+  const [parsing, setParsing] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [showMappingControls, setShowMappingControls] = useState(false);
   const [importing, setImporting] = useState(false);
   const [resultMsg, setResultMsg] = useState('');
 
@@ -73,14 +81,11 @@ export default function ExcelImportModal({
     setPreviewRows(combined);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
+  const processFile = async (file: File) => {
     setParseError('');
     setResultMsg('');
     setFileName(file.name);
+    setParsing(true);
 
     try {
       const parsedSheets = await parseExcelWorkbook(file);
@@ -94,12 +99,30 @@ export default function ExcelImportModal({
       const initialTarget = parsedSheets.length === 1 ? parsedSheets[0].name : '__ALL__';
       setSelectedSheet(initialTarget);
       setLayoutOverride('auto');
+      setShowMappingControls(false);
       rebuildPreview(parsedSheets, initialTarget, 'auto');
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Failed to parse Excel file.');
       setSheets([]);
       setPreviewRows([]);
+    } finally {
+      setParsing(false);
     }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processFile(file);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    await processFile(file);
   };
 
   const handleSheetChange = (nextSheet: string) => {
@@ -145,8 +168,41 @@ export default function ExcelImportModal({
   const validSelected = selectedRows.filter(r => r.name.trim() && r.date && r.amountInr > 0);
   const invalidSelectedCount = selectedRows.length - validSelected.length;
 
-  const assetCount = validSelected.filter(r => r.kind === 'asset').length;
-  const expenseCount = validSelected.filter(r => r.kind === 'expense').length;
+  const { assetCount, assetTotalInr, expenseCount, expenseTotalInr, recurringExpenseCount, topCategories } =
+    useMemo(() => {
+      let assets = 0;
+      let assetSum = 0;
+      let expenses = 0;
+      let expenseSum = 0;
+      let recurring = 0;
+      const catCounts = new Map<string, number>();
+
+      for (const r of validSelected) {
+        const cat = r.category.trim() || 'Other';
+        catCounts.set(cat, (catCounts.get(cat) ?? 0) + 1);
+        if (r.kind === 'asset') {
+          assets++;
+          assetSum += r.amountInr;
+        } else {
+          expenses++;
+          expenseSum += r.amountInr;
+          if (r.isRecurring) recurring++;
+        }
+      }
+
+      const sortedCats = [...catCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5);
+
+      return {
+        assetCount: assets,
+        assetTotalInr: assetSum,
+        expenseCount: expenses,
+        expenseTotalInr: expenseSum,
+        recurringExpenseCount: recurring,
+        topCategories: sortedCats,
+      };
+    }, [validSelected]);
 
   const handleImport = async () => {
     if (validSelected.length === 0) return;
@@ -181,7 +237,7 @@ export default function ExcelImportModal({
 
       const res = await importExcel({ assets, expenses });
       setResultMsg(
-        `Imported ${res.transactionsAdded} asset entries (${res.investmentsCreated} new investments) and ${res.expensesAdded} expenses.`
+        `Confirmed & sent ${res.transactionsAdded} asset entries (${res.investmentsCreated} new holdings) and ${res.expensesAdded} expenses.`
       );
       window.dispatchEvent(new CustomEvent('portfolio-refresh-sidebar'));
       onImported();
@@ -199,20 +255,34 @@ export default function ExcelImportModal({
   return (
     <Modal open={open} onClose={onClose} title="Import from Excel / CSV" width="max-w-5xl">
       <div className="space-y-4 max-h-[80vh] overflow-y-auto pr-1">
-        {/* Upload & Sample Template Row */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-fill/70 border border-dashed border-divider">
+        {/* Upload & Sample Template Dropzone */}
+        <div
+          onDragOver={e => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-dashed transition-colors ${
+            dragging
+              ? 'bg-primary/5 border-primary'
+              : 'bg-fill/70 border-divider'
+          }`}
+        >
           <div className="flex items-start gap-3">
             <div className="p-2.5 rounded-lg bg-surface border border-divider text-text shrink-0">
               <FileSpreadsheet size={18} />
             </div>
             <div>
               <p className="text-xs font-semibold text-text">
-                {fileName ? `Loaded: ${fileName}` : 'Upload any Excel (.xlsx, .xls) or CSV file'}
+                {parsing
+                  ? `Auto-fetching entries from ${fileName}...`
+                  : fileName
+                  ? `Loaded: ${fileName}`
+                  : 'Drop any Excel (.xlsx, .xls) or CSV file here, or upload'}
               </p>
               <p className="text-[11px] text-muted mt-0.5 leading-relaxed">
-                Supports mixed Assets & Expenses (including Crypto) and messy dates like{' '}
-                <code>"june 26"</code>, <code>"spet 25"</code>, <code>"dec 25"</code>, or{' '}
-                <code>"march 26"</code> in rows or monthly columns.
+                Automatically detects sheets, headers, assets, crypto, categories, dates, and expenses for you to review, confirm, and send.
               </p>
             </div>
           </div>
@@ -222,6 +292,7 @@ export default function ExcelImportModal({
               type="button"
               onClick={downloadSampleExcelTemplate}
               className="btn text-xs gap-1.5"
+              disabled={parsing || importing}
             >
               <Download size={13} />
               <span>Sample Excel</span>
@@ -234,6 +305,7 @@ export default function ExcelImportModal({
                 accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv"
                 className="hidden"
                 onChange={handleFileChange}
+                disabled={parsing || importing}
               />
             </label>
           </div>
@@ -253,8 +325,63 @@ export default function ExcelImportModal({
           </div>
         )}
 
-        {/* Sheet / Layout / Column Controls */}
+        {/* Auto-Fetched Summary Banner */}
         {sheets.length > 0 && activeSheet && (
+          <div className="p-3.5 rounded-xl border border-divider bg-surface space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <Sparkles size={14} className="text-primary shrink-0" />
+                <span className="font-semibold text-text">
+                  Auto-fetched {previewRows.length} {previewRows.length === 1 ? 'entry' : 'entries'}
+                </span>
+                <span className="text-muted">
+                  from {sheets.length} {sheets.length === 1 ? 'sheet' : 'sheets'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowMappingControls(v => !v)}
+                className="btn text-[11px] py-1 px-2.5 gap-1.5"
+              >
+                <SlidersHorizontal size={12} />
+                <span>Adjust Columns</span>
+                {showMappingControls || previewRows.length === 0 ? (
+                  <ChevronUp size={12} />
+                ) : (
+                  <ChevronDown size={12} />
+                )}
+              </button>
+            </div>
+
+            {previewRows.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                {assetCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 text-positive border border-emerald-500/20 font-medium">
+                    Assets: <strong>{assetCount}</strong> ({formatINR(Math.round(assetTotalInr * 100))})
+                  </span>
+                )}
+                {expenseCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 font-medium">
+                    Expenses: <strong>{expenseCount}</strong> ({formatINR(Math.round(expenseTotalInr * 100))})
+                    {recurringExpenseCount > 0 && ` · ${recurringExpenseCount} recurring`}
+                  </span>
+                )}
+                {topCategories.map(([cat, count]) => (
+                  <span
+                    key={cat}
+                    className="px-2 py-0.5 rounded-md bg-fill text-muted border border-divider"
+                  >
+                    {cat} ({count})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Sheet / Layout / Column Override Controls */}
+        {sheets.length > 0 && activeSheet && (showMappingControls || previewRows.length === 0) && (
           <div className="space-y-3 p-3.5 rounded-xl border border-divider bg-surface">
             <div className="flex flex-wrap items-center gap-3">
               <div>
@@ -658,9 +785,11 @@ export default function ExcelImportModal({
         )}
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between gap-3 pt-2 border-t border-divider">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-divider">
           <span className="text-xs text-muted">
-            Existing investments are matched by name; new categories like Crypto are created automatically.
+            {validSelected.length > 0
+              ? `Ready to send ${assetCount} assets & ${expenseCount} expenses. Check rows above to confirm.`
+              : 'Existing holdings match by name; new categories like Crypto are created automatically.'}
           </span>
           <div className="flex items-center gap-2">
             <button type="button" className="btn" onClick={onClose} disabled={importing}>
@@ -668,13 +797,16 @@ export default function ExcelImportModal({
             </button>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary gap-1.5"
               onClick={handleImport}
-              disabled={importing || validSelected.length === 0}
+              disabled={importing || parsing || validSelected.length === 0}
             >
-              {importing
-                ? 'Importing...'
-                : `Import ${validSelected.length} ${validSelected.length === 1 ? 'Row' : 'Rows'}`}
+              <Send size={13} />
+              <span>
+                {importing
+                  ? 'Sending...'
+                  : `Confirm & Send (${validSelected.length})`}
+              </span>
             </button>
           </div>
         </div>

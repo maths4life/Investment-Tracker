@@ -298,24 +298,24 @@ export function parseFlexibleAmountInr(raw: unknown): number | null {
 }
 
 const ASSET_CATEGORY_KEYWORDS: [RegExp, string][] = [
-  [/\bcrypto|bitcoin|btc|eth|ethereum|solana|usdt|coin|web3|binance|coindcx|wazirx\b/i, 'Crypto'],
-  [/\bstock|equity|share|demat|zerodha|groww|angel|nse|bse|nifty\s*bees\b/i, 'Stocks'],
-  [/\bmutual|mf|sip|elss|flexi|nifty|index fund|amc|midcap|smallcap|largecap\b/i, 'Mutual Funds'],
-  [/\bfd|fixed deposit|term deposit|rd|recurring deposit\b/i, 'Fixed Deposits'],
-  [/\bgold|sgb|silver|bullion\b/i, 'Gold'],
-  [/\bppf|epf|pf|nps|vpf\b/i, 'PPF/EPF'],
+  [/\b(?:crypto|bitcoin|btc|eth|ethereum|solana|usdt|coin|web3|binance|coindcx|wazirx)\b/i, 'Crypto'],
+  [/\b(?:gold|sgb|sovereign gold|silver|bullion)\b/i, 'Gold'],
+  [/\b(?:ppf|epf|pf|nps|vpf|provident)\b/i, 'PPF/EPF'],
+  [/\b(?:fd|fixed deposit|term deposit|rd|recurring deposit|bond|bonds|debenture|debentures|gsec|ncd|treasury)\b/i, 'Fixed Deposits'],
+  [/\b(?:mutual|mf|sip|elss|flexi|nifty|index fund|amc|midcap|smallcap|largecap)\b/i, 'Mutual Funds'],
+  [/\b(?:stock|stocks|equity|equities|share|shares|demat|zerodha|groww|angel|nse|bse|etf|reit|ltd|corp)\b/i, 'Stocks'],
 ];
 
 const EXPENSE_CATEGORY_KEYWORDS: [RegExp, string][] = [
-  [/\brent|house|housing|mortgage|maintenance|flat\b/i, 'Housing'],
-  [/\bbill|electric|power|wifi|internet|broadband|mobile|recharge|water|gas|utility|utilities|subscri/i, 'Bills & Utilities'],
-  [/\bfood|grocer|dining|restaurant|swiggy|zomato|cafe\b/i, 'Food & Dining'],
-  [/\bfuel|petrol|diesel|uber|ola|metro|flight|travel|transport|commute\b/i, 'Transport'],
-  [/\bhealth|medical|doctor|hospital|pharma|gym|fitness\b/i, 'Health'],
-  [/\binsurance|lic|term plan|health cover|policy\b/i, 'Insurance'],
-  [/\bemi|loan|credit card|interest\b/i, 'EMI & Loans'],
-  [/\bshop|amazon|flipkart|clothes|gadget|electronics\b/i, 'Shopping'],
-  [/\bmovie|netflix|spotify|entertainment|trip|vacation\b/i, 'Entertainment'],
+  [/\b(?:rent|house|housing|mortgage|maintenance|flat)\b/i, 'Housing'],
+  [/\b(?:bill|bills|electric|electricity|power|wifi|internet|broadband|mobile|recharge|water|gas|utility|utilities|subscri\w*)\b/i, 'Bills & Utilities'],
+  [/\b(?:food|grocer\w*|dining|restaurant|swiggy|zomato|cafe)\b/i, 'Food & Dining'],
+  [/\b(?:fuel|petrol|diesel|uber|ola|metro|flight|travel|transport|commute)\b/i, 'Transport'],
+  [/\b(?:health|medical|doctor|hospital|pharma|gym|fitness)\b/i, 'Health'],
+  [/\b(?:insurance|lic|term plan|health cover|policy)\b/i, 'Insurance'],
+  [/\b(?:emi|loan|loans|credit card|interest)\b/i, 'EMI & Loans'],
+  [/\b(?:shop|shopping|amazon|flipkart|clothes|gadget|electronics)\b/i, 'Shopping'],
+  [/\b(?:movie|netflix|spotify|entertainment|trip|vacation)\b/i, 'Entertainment'],
 ];
 
 function inferKindAndCategory(
@@ -453,9 +453,10 @@ function autoMapColumns(headers: string[], dataRows: unknown[][]): ColumnMapping
 
   // Fallback heuristics if headers weren't named cleanly
   const sampleRows = dataRows.slice(0, 20);
-  if (amountCol === -1) {
+  const canComputeFromSharesPrice = sharesCol !== -1 && priceCol !== -1;
+  if (amountCol === -1 && !canComputeFromSharesPrice) {
     for (let c = 0; c < headers.length; c++) {
-      if ([nameCol, dateCol, kindCol, categoryCol, typeCol, sharesCol].includes(c)) continue;
+      if ([nameCol, dateCol, kindCol, categoryCol, typeCol, sharesCol, priceCol].includes(c)) continue;
       const numericHits = sampleRows.filter(
         r => c < r.length && parseFlexibleAmountInr(r[c]) !== null && parseFlexibleDate(r[c]) === null
       ).length;
@@ -751,11 +752,31 @@ export function extractPreviewRows(
   const cellStr = (row: unknown[], col: number) =>
     col >= 0 && col < row.length && row[col] != null ? String(row[col]).trim() : '';
 
+  const isSectionBannerRow = (row: unknown[], label: string): boolean => {
+    if (!label || /\d{3,}/.test(label)) return false;
+    const nonEmptyCount = row.filter(c => c != null && String(c).trim() !== '').length;
+    return nonEmptyCount === 1 && parseFlexibleAmountInr(label) === null && parseFlexibleDate(label) === null;
+  };
+
+  const isSummaryOrHeaderRepeat = (label: string): boolean => {
+    const clean = label.trim().toLowerCase();
+    if (/^(total|grand total|sub[- ]?total|net worth|summary|notes?|disclaimer)\b/i.test(clean)) {
+      return true;
+    }
+    const hdr = mapping.nameCol >= 0 ? (sheet.headers[mapping.nameCol] || '').trim().toLowerCase() : '';
+    return Boolean(hdr && clean === hdr);
+  };
+
   if (layout === 'pivot') {
     const dateCols = sheet.pivotDateColumns;
+    let activeSection = '';
     sheet.rawRows.forEach((row, rIdx) => {
-      const name = cellStr(row, mapping.nameCol);
-      if (!name || /^(total|grand total|sum)$/i.test(name)) return;
+      const name = cellStr(row, mapping.nameCol) || cellStr(row, 0);
+      if (!name || isSummaryOrHeaderRepeat(name)) return;
+      if (isSectionBannerRow(row, name)) {
+        activeSection = name;
+        return;
+      }
 
       const rawKind = cellStr(row, mapping.kindCol);
       const rawCat = cellStr(row, mapping.categoryCol);
@@ -763,8 +784,9 @@ export function extractPreviewRows(
       const rawType = cellStr(row, mapping.typeCol);
       const note = cellStr(row, mapping.noteCol);
 
-      const { kind, category } = inferKindAndCategory(sheet.name, name, rawKind, rawCat);
-      const rec = inferRecurrence(rawRec || rawKind);
+      const sectionSheetName = activeSection ? `${sheet.name} ${activeSection}` : sheet.name;
+      const { kind, category } = inferKindAndCategory(sectionSheetName, name, rawKind, rawCat);
+      const rec = inferRecurrence(rawRec || rawKind || activeSection);
       const txType = rawType ? inferTxType(rawType) : 'value_update';
 
       for (const dc of dateCols) {
@@ -799,8 +821,9 @@ export function extractPreviewRows(
   }
 
   // Standard row-per-entry layout
+  let activeSection = '';
   sheet.rawRows.forEach((row, rIdx) => {
-    const name = cellStr(row, mapping.nameCol);
+    const name = cellStr(row, mapping.nameCol) || (mapping.nameCol === -1 ? cellStr(row, 0) : '');
     const rawAmtCell = mapping.amountCol >= 0 ? row[mapping.amountCol] : '';
     const rawCurValCell = mapping.currentValueCol >= 0 ? row[mapping.currentValueCol] : '';
     const rawDateCell = mapping.dateCol >= 0 ? row[mapping.dateCol] : '';
@@ -812,7 +835,11 @@ export function extractPreviewRows(
     ) {
       return;
     }
-    if (/^(total|grand total|subtotal|summary)$/i.test(name)) return;
+    if (name && isSummaryOrHeaderRepeat(name)) return;
+    if (name && isSectionBannerRow(row, name)) {
+      activeSection = name;
+      return;
+    }
 
     const rawKind = cellStr(row, mapping.kindCol);
     const rawCat = cellStr(row, mapping.categoryCol);
@@ -829,9 +856,12 @@ export function extractPreviewRows(
     const rawShares = mapping.sharesCol >= 0 ? parseFloat(cellStr(row, mapping.sharesCol)) : NaN;
     const shares = isFinite(rawShares) && rawShares > 0 ? rawShares : null;
     const rawPrice = mapping.priceCol >= 0 ? parseFlexibleAmountInr(row[mapping.priceCol]) : null;
+    const sharesDerivedAmt =
+      shares !== null && rawPrice !== null ? Math.round(shares * rawPrice * 100) / 100 : 0;
 
-    const { kind, category } = inferKindAndCategory(sheet.name, name, rawKind, rawCat);
-    const rec = inferRecurrence(rawRec || rawType || rawKind);
+    const sectionSheetName = activeSection ? `${sheet.name} ${activeSection}` : sheet.name;
+    const { kind, category } = inferKindAndCategory(sectionSheetName, name, rawKind, rawCat);
+    const rec = inferRecurrence(rawRec || rawType || rawKind || activeSection);
     const baseTxType = rawType
       ? inferTxType(rawType)
       : mapping.amountCol >= 0 &&
@@ -889,10 +919,25 @@ export function extractPreviewRows(
       return;
     }
 
-    const effectiveAmt = parsedAmt > 0 ? parsedAmt : parsedCurVal;
-    const effectiveRawAmt = parsedAmt > 0 ? rawAmtCell : rawCurValCell;
+    const effectiveAmt =
+      parsedAmt > 0 ? parsedAmt : parsedCurVal > 0 ? parsedCurVal : sharesDerivedAmt;
+    const effectiveRawAmt =
+      parsedAmt > 0
+        ? rawAmtCell
+        : parsedCurVal > 0
+        ? rawCurValCell
+        : sharesDerivedAmt > 0
+        ? `${shares} × ${rawPrice}`
+        : '';
     const effectiveTxType =
-      parsedAmt <= 0 && parsedCurVal > 0 ? 'value_update' : baseTxType;
+      parsedAmt <= 0 && parsedCurVal > 0
+        ? 'value_update'
+        : parsedAmt <= 0 &&
+          sharesDerivedAmt > 0 &&
+          mapping.priceCol >= 0 &&
+          /ltp|current|market/i.test(sheet.headers[mapping.priceCol] || '')
+        ? 'value_update'
+        : baseTxType;
 
     rows.push({
       rowId: `${sheet.name}-${rIdx}`,
