@@ -26,9 +26,6 @@ import { useTheme } from '../context/ThemeContext';
 import { getInvestments } from '../lib/api';
 import type { DashboardData, InvestmentWithMetrics } from '../types';
 
-type MenuState = 'full' | 'collapsed' | 'hidden';
-type UpdateDueItem = DashboardData['updatesDue'][number];
-
 const BASE_ASSET_CATEGORIES = [
   'Mutual Funds',
   'Stocks',
@@ -51,16 +48,16 @@ function getCategoryLabel(category: string): string {
   return category === 'PPF/EPF' ? 'PPF / EPF' : category;
 }
 
+type UpdateDueItem = DashboardData['updatesDue'][number];
+
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const [menuState, setMenuState] = useState<MenuState>('full');
-  const [isHovered, setIsHovered] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [assetsExpanded, setAssetsExpanded] = useState(true);
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') ?? '');
   const [updatesDue, setUpdatesDue] = useState<UpdateDueItem[]>([]);
@@ -73,9 +70,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       const desktop = window.innerWidth >= 1024;
       setIsMobile(!desktop);
       if (!desktop) {
-        setIsMobileMenuOpen(false);
-      } else {
-        setMenuState(prev => (prev === 'hidden' ? 'full' : prev));
+        setSidebarOpen(false);
       }
     };
     handleResize();
@@ -144,20 +139,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setSearchQuery(searchParams.get('q') ?? '');
   }, [searchParams]);
 
-  const toggleDesktopMenu = () => {
-    setMenuState(prev => (prev === 'full' ? 'collapsed' : 'full'));
+  const showText = true;
+  const desktopMarginLeft = !isMobile && sidebarOpen ? '16rem' : '0px';
+  const closeOnMobile = () => {
+    if (isMobile) setSidebarOpen(false);
   };
-
-  const showText =
-    isMobile ? isMobileMenuOpen : menuState === 'full' || (menuState === 'collapsed' && isHovered);
-
-  const sidebarWidthClass = isMobile
-    ? 'w-64'
-    : menuState === 'collapsed' && !isHovered
-    ? 'w-16'
-    : 'w-64';
-
-  const desktopMarginLeft = isMobile ? '0px' : menuState === 'collapsed' && !isHovered ? '4rem' : '16rem';
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -185,7 +171,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <div className="h-16 px-4 flex items-center justify-between border-b border-divider shrink-0">
         <Link
           to="/"
-          onClick={() => isMobile && setIsMobileMenuOpen(false)}
+          onClick={closeOnMobile}
           className="flex items-center gap-3 min-w-0"
         >
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shrink-0 shadow-sm">
@@ -195,16 +181,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <span className="text-base font-semibold text-text truncate">WealthTrack</span>
           )}
         </Link>
-        {isMobile && (
-          <button
-            type="button"
-            onClick={() => setIsMobileMenuOpen(false)}
-            className="p-1.5 rounded-lg text-muted hover:text-text hover:bg-fill"
-            aria-label="Close menu"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(false)}
+          className="p-1.5 rounded-lg text-muted hover:text-text hover:bg-fill"
+          aria-label="Close menu"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Sidebar Nav Sections */}
@@ -220,7 +204,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <NavLink
               to="/"
               end
-              onClick={() => isMobile && setIsMobileMenuOpen(false)}
+              onClick={closeOnMobile}
               className={({ isActive }) =>
                 `flex items-center px-3 py-2 text-sm rounded-lg transition-colors relative group ${
                   isActive
@@ -237,7 +221,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <NavLink
               to="/investments"
               end
-              onClick={() => isMobile && setIsMobileMenuOpen(false)}
+              onClick={closeOnMobile}
               className={({ isActive }) =>
                 `flex items-center px-3 py-2 text-sm rounded-lg transition-colors relative group ${
                   isActive && !activeCategory
@@ -253,7 +237,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
             <NavLink
               to="/expenses"
-              onClick={() => isMobile && setIsMobileMenuOpen(false)}
+              onClick={closeOnMobile}
               className={({ isActive }) =>
                 `flex items-center px-3 py-2 text-sm rounded-lg transition-colors relative group ${
                   isActive
@@ -305,7 +289,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     >
                       <Link
                         to={`/investments?category=${encodeURIComponent(item.category)}`}
-                        onClick={() => isMobile && setIsMobileMenuOpen(false)}
+                        onClick={closeOnMobile}
                         className="flex-1 flex items-center px-3 py-2 text-sm min-w-0"
                         title={!showText ? item.label : undefined}
                       >
@@ -338,7 +322,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                           <NavLink
                             key={inv.id}
                             to={`/investments/${inv.id}`}
-                            onClick={() => isMobile && setIsMobileMenuOpen(false)}
+                            onClick={closeOnMobile}
                             className={({ isActive }) =>
                               `block px-2 py-1 text-xs rounded-md truncate transition-colors ${
                                 isActive
@@ -364,7 +348,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <div className="px-2.5 py-3 border-t border-divider space-y-1 shrink-0">
         <NavLink
           to="/settings"
-          onClick={() => isMobile && setIsMobileMenuOpen(false)}
+          onClick={closeOnMobile}
           className={({ isActive }) =>
             `flex items-center px-3 py-2 text-sm rounded-lg transition-colors ${
               isActive
@@ -383,32 +367,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-bg text-text">
-      {/* Mobile Sidebar Drawer + Backdrop */}
-      {isMobile ? (
-        <>
-          <aside
-            className={`fixed inset-y-0 left-0 z-50 w-64 bg-surface border-r border-divider transform transition-transform duration-200 ease-in-out ${
-              isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-            }`}
-          >
-            {renderSidebarBody()}
-          </aside>
-          {isMobileMenuOpen && (
-            <div
-              className="fixed inset-0 bg-black/50 z-40"
-              onClick={() => setIsMobileMenuOpen(false)}
-            />
-          )}
-        </>
-      ) : (
-        /* Desktop Fixed Collapsible Sidebar */
-        <aside
-          className={`fixed inset-y-0 left-0 z-30 bg-surface border-r border-divider transition-all duration-200 ease-in-out ${sidebarWidthClass}`}
-          onMouseEnter={() => setIsHovered(true)}
-          onMouseLeave={() => setIsHovered(false)}
-        >
-          {renderSidebarBody()}
-        </aside>
+      {/* Sidebar Drawer (closed by default on desktop and mobile) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-surface border-r border-divider transform transition-transform duration-200 ease-in-out ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {renderSidebarBody()}
+      </aside>
+      {isMobile && sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-40"
+          onClick={() => setSidebarOpen(false)}
+        />
       )}
 
       {/* Main Content Shell */}
@@ -422,7 +393,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => (isMobile ? setIsMobileMenuOpen(v => !v) : toggleDesktopMenu())}
+              onClick={() => setSidebarOpen(v => !v)}
               className="p-2 rounded-lg text-muted hover:text-text hover:bg-fill transition-colors"
               title="Toggle Menu"
               aria-label="Toggle Menu"

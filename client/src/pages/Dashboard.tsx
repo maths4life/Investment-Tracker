@@ -28,9 +28,6 @@ import {
   ArrowRight,
   Plus,
   FileSpreadsheet,
-  Repeat,
-  Receipt,
-  Scale,
 } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { getDashboard, getPortfolioHistory, getInvestments } from '../lib/api';
@@ -151,13 +148,10 @@ export default function Dashboard() {
     worst,
     updatesDue,
     recentTransactions,
-    expenseSummary,
-    netWealth,
   } = data;
 
   const netInvested = totalAdded - totalWithdrawn;
   const holdingsCount = investments?.length ?? 0;
-  const computedNetWealth = netWealth ?? totalValue - (expenseSummary?.totalExpensesToDate ?? 0);
 
   return (
     <div className="space-y-6">
@@ -195,227 +189,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Empty portfolio callout */}
-      {!invLoading && holdingsCount === 0 && (
-        <div className="card p-5 border-dashed">
-          <h2 className="text-base font-semibold text-text">Welcome to your Investment Portfolio</h2>
-          <p className="text-sm text-muted mt-1">
-            Click <strong>Add Investment</strong> or <strong>Import Excel</strong> above to track stocks, mutual funds, fixed deposits, gold, PPF/EPF, or crypto.
-          </p>
-        </div>
-      )}
-
-      {/* Updates Due Alert */}
-      {updatesDue.length > 0 && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-2.5 text-sm text-amber-900 dark:text-amber-200">
-            <AlertTriangle size={16} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
-            <span>
-              <strong className="font-semibold">{updatesDue.length}</strong>{' '}
-              {updatesDue.length === 1 ? 'investment needs' : 'investments need'} a fresh market valuation:
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {updatesDue.map(item => (
-              <Link
-                key={item.id}
-                to={`/investments/${item.id}`}
-                className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors"
-              >
-                <span>{item.name}</span>
-                {item.daysSince !== null && (
-                  <span className="text-[11px] opacity-75">({item.daysSince}d)</span>
-                )}
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* KPI Stat Grid (4 Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Card 1: Total Portfolio Value */}
-        <div className="card p-5 hover:shadow-md transition-shadow">
-          <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-muted">Total Portfolio Value</span>
-            <div className="p-2 rounded-lg bg-fill text-text">
-              <Wallet size={16} />
-            </div>
-          </div>
-          <div className="mt-3 flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold tracking-tight text-text tabular-nums">
-              {formatINR(totalValue)}
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-xs">
-            <span className={`font-medium inline-flex items-center gap-0.5 ${returnClass(returnPct)}`}>
-              {formatReturn(returnPct)}
-            </span>
-            <span className="text-muted">
-              {holdingsCount} {holdingsCount === 1 ? 'holding' : 'holdings'}
-            </span>
-          </div>
-        </div>
-
-        {/* Card 2: Net Capital Invested */}
-        <div className="card p-5 hover:shadow-md transition-shadow">
-          <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-muted">Net Invested Capital</span>
-            <div className="p-2 rounded-lg bg-fill text-text">
-              <IndianRupee size={16} />
-            </div>
-          </div>
-          <div className="mt-3">
-            <span className="text-2xl font-bold tracking-tight text-text tabular-nums">
-              {formatINR(netInvested)}
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-xs text-muted">
-            <span>Added {formatCompact(totalAdded)}</span>
-            <span>Out {formatCompact(totalWithdrawn)}</span>
-          </div>
-        </div>
-
-        {/* Card 3: Total P&L */}
-        <div className="card p-5 hover:shadow-md transition-shadow">
-          <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-muted">Total Profit / Loss</span>
-            <div
-              className={`p-2 rounded-lg ${
-                profitLoss >= 0
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-positive'
-                  : 'bg-red-50 dark:bg-red-950/50 text-negative'
-              }`}
-            >
-              {profitLoss >= 0 ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
-            </div>
-          </div>
-          <div className="mt-3">
-            <span className={`text-2xl font-bold tracking-tight tabular-nums ${plClass(profitLoss)}`}>
-              {formatPL(profitLoss)}
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-xs">
-            <span
-              className={`inline-flex items-center px-2 py-0.5 rounded-full font-medium ${
-                returnPct === null
-                  ? 'bg-fill text-muted'
-                  : returnPct >= 0
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-positive'
-                  : 'bg-red-50 dark:bg-red-950/50 text-negative'
-              }`}
-            >
-              {formatReturn(returnPct)}
-            </span>
-            <span className="text-muted">Overall return</span>
-          </div>
-        </div>
-
-        {/* Card 4: Portfolio XIRR */}
-        <div className="card p-5 hover:shadow-md transition-shadow">
-          <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-muted">Portfolio XIRR</span>
-            <div className="p-2 rounded-lg bg-fill text-text">
-              <Percent size={16} />
-            </div>
-          </div>
-          <div className="mt-3">
-            <span
-              className={`text-2xl font-bold tracking-tight tabular-nums ${
-                portfolioXIRR === null
-                  ? 'text-text'
-                  : portfolioXIRR >= 0
-                  ? 'text-positive'
-                  : 'text-negative'
-              }`}
-            >
-              {formatXIRR(portfolioXIRR)}
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-xs text-muted">
-            <span className="truncate max-w-[160px]">
-              {best ? `Top: ${best.name}` : 'Annualized return'}
-            </span>
-            <span>p.a.</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Complete Wealth & Expenses Strip */}
-      {expenseSummary && (
-        <div className="card p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-            <div>
-              <h2 className="text-sm font-semibold text-text">Wealth & Expense Picture</h2>
-              <p className="text-xs text-muted">
-                Combined view of portfolio assets alongside one-time and recurring outflows
-              </p>
-            </div>
-            <Link
-              to="/expenses"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-text transition-colors"
-            >
-              <span>Manage Expenses</span>
-              <ArrowRight size={13} />
-            </Link>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>Total Expenses (To Date)</span>
-                <TrendingDown size={14} className="text-negative" />
-              </div>
-              <p className="text-lg font-bold text-negative tabular-nums mt-1.5">
-                {formatINR(expenseSummary.totalExpensesToDate)}
-              </p>
-              <p className="text-[11px] text-muted mt-0.5">
-                One-time {formatCompact(expenseSummary.totalOneTimeToDate)} · Recurring{' '}
-                {formatCompact(expenseSummary.totalRecurringToDate)}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>Monthly Recurring Burn</span>
-                <Repeat size={14} />
-              </div>
-              <p className="text-lg font-bold text-text tabular-nums mt-1.5">
-                {formatINR(expenseSummary.monthlyRecurringBurn)}
-              </p>
-              <p className="text-[11px] text-muted mt-0.5">
-                {expenseSummary.activeRecurringCount} active recurring{' '}
-                {expenseSummary.activeRecurringCount === 1 ? 'bill' : 'bills'}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>Projected Annual Recurring</span>
-                <Receipt size={14} />
-              </div>
-              <p className="text-lg font-bold text-text tabular-nums mt-1.5">
-                {formatINR(expenseSummary.annualRecurringProjected)}
-              </p>
-              <p className="text-[11px] text-muted mt-0.5">Annualized recurring run-rate</p>
-            </div>
-
-            <div className="p-3.5 rounded-lg bg-fill/50 border border-divider">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>Net Position (Assets − Expenses)</span>
-                <Scale size={14} className={plClass(computedNetWealth)} />
-              </div>
-              <p className={`text-lg font-bold tabular-nums mt-1.5 ${plClass(computedNetWealth)}`}>
-                {formatPL(computedNetWealth)}
-              </p>
-              <p className="text-[11px] text-muted mt-0.5">
-                Assets {formatCompact(totalValue)} vs Spend {formatCompact(expenseSummary.totalExpensesToDate)}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Dual Charts Row */}
+      {/* Dual Charts Row (Top of Page — Portfolio Value Over Time first) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Portfolio Value Over Time */}
         <div className="card p-5">
@@ -559,6 +333,142 @@ export default function Dashboard() {
               </ResponsiveContainer>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Updates Due Alert */}
+      {updatesDue.length > 0 && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 text-sm text-amber-900 dark:text-amber-200">
+            <AlertTriangle size={16} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong className="font-semibold">{updatesDue.length}</strong>{' '}
+              {updatesDue.length === 1 ? 'investment needs' : 'investments need'} a fresh market valuation:
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {updatesDue.map(item => (
+              <Link
+                key={item.id}
+                to={`/investments/${item.id}`}
+                className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors"
+              >
+                <span>{item.name}</span>
+                {item.daysSince !== null && (
+                  <span className="text-[11px] opacity-75">({item.daysSince}d)</span>
+                )}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* KPI Stat Grid (4 Cards) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {/* Card 1: Total Portfolio Value */}
+        <div className="card p-5 hover:shadow-md transition-shadow">
+          <div className="flex items-start justify-between">
+            <span className="text-xs font-medium text-muted">Total Portfolio Value</span>
+            <div className="p-2 rounded-lg bg-fill text-text">
+              <Wallet size={16} />
+            </div>
+          </div>
+          <div className="mt-3 flex items-baseline justify-between gap-2">
+            <span className="text-2xl font-bold tracking-tight text-text tabular-nums">
+              {formatINR(totalValue)}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs">
+            <span className={`font-medium inline-flex items-center gap-0.5 ${returnClass(returnPct)}`}>
+              {formatReturn(returnPct)}
+            </span>
+            <span className="text-muted">
+              {holdingsCount} {holdingsCount === 1 ? 'holding' : 'holdings'}
+            </span>
+          </div>
+        </div>
+
+        {/* Card 2: Net Capital Invested */}
+        <div className="card p-5 hover:shadow-md transition-shadow">
+          <div className="flex items-start justify-between">
+            <span className="text-xs font-medium text-muted">Net Invested Capital</span>
+            <div className="p-2 rounded-lg bg-fill text-text">
+              <IndianRupee size={16} />
+            </div>
+          </div>
+          <div className="mt-3">
+            <span className="text-2xl font-bold tracking-tight text-text tabular-nums">
+              {formatINR(netInvested)}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs text-muted">
+            <span>Added {formatCompact(totalAdded)}</span>
+            <span>Out {formatCompact(totalWithdrawn)}</span>
+          </div>
+        </div>
+
+        {/* Card 3: Total P&L */}
+        <div className="card p-5 hover:shadow-md transition-shadow">
+          <div className="flex items-start justify-between">
+            <span className="text-xs font-medium text-muted">Total Profit / Loss</span>
+            <div
+              className={`p-2 rounded-lg ${
+                profitLoss >= 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-positive'
+                  : 'bg-red-50 dark:bg-red-950/50 text-negative'
+              }`}
+            >
+              {profitLoss >= 0 ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
+            </div>
+          </div>
+          <div className="mt-3">
+            <span className={`text-2xl font-bold tracking-tight tabular-nums ${plClass(profitLoss)}`}>
+              {formatPL(profitLoss)}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs">
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full font-medium ${
+                returnPct === null
+                  ? 'bg-fill text-muted'
+                  : returnPct >= 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-positive'
+                  : 'bg-red-50 dark:bg-red-950/50 text-negative'
+              }`}
+            >
+              {formatReturn(returnPct)}
+            </span>
+            <span className="text-muted">Overall return</span>
+          </div>
+        </div>
+
+        {/* Card 4: Portfolio XIRR */}
+        <div className="card p-5 hover:shadow-md transition-shadow">
+          <div className="flex items-start justify-between">
+            <span className="text-xs font-medium text-muted">Portfolio XIRR</span>
+            <div className="p-2 rounded-lg bg-fill text-text">
+              <Percent size={16} />
+            </div>
+          </div>
+          <div className="mt-3">
+            <span
+              className={`text-2xl font-bold tracking-tight tabular-nums ${
+                portfolioXIRR === null
+                  ? 'text-text'
+                  : portfolioXIRR >= 0
+                  ? 'text-positive'
+                  : 'text-negative'
+              }`}
+            >
+              {formatXIRR(portfolioXIRR)}
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs text-muted">
+            <span className="truncate max-w-[160px]">
+              {best ? `Top: ${best.name}` : 'Annualized return'}
+            </span>
+            <span>p.a.</span>
+          </div>
         </div>
       </div>
 
