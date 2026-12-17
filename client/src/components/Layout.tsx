@@ -13,7 +13,6 @@ import {
   Menu,
   Moon,
   PieChart,
-  Plus,
   Receipt,
   Search,
   Settings,
@@ -525,15 +524,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               aria-label="Settings"
             >
               <Settings className="w-4 h-4" />
-            </Link>
-
-            <Link
-              to="/investments?add=1"
-              className="btn btn-primary py-1.5 px-3 text-xs rounded-lg ml-1"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Add Investment</span>
-              <span className="sm:hidden">Add</span>
             </Link>
           </div>
         </header>

@@ -197,17 +197,11 @@ export default function Dashboard() {
 
       {/* Empty portfolio callout */}
       {!invLoading && holdingsCount === 0 && (
-        <div className="card p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-dashed">
-          <div>
-            <h2 className="text-base font-semibold text-text">Welcome to your Investment Portfolio</h2>
-            <p className="text-sm text-muted mt-1">
-              Add your first stock, mutual fund, fixed deposit, gold, or PPF/EPF holding to start tracking performance and XIRR.
-            </p>
-          </div>
-          <Link to="/investments?add=1" className="btn btn-primary shrink-0 gap-1.5">
-            <Plus size={14} />
-            <span>Add First Investment</span>
-          </Link>
+        <div className="card p-5 border-dashed">
+          <h2 className="text-base font-semibold text-text">Welcome to your Investment Portfolio</h2>
+          <p className="text-sm text-muted mt-1">
+            Click <strong>Add Investment</strong> or <strong>Import Excel</strong> above to track stocks, mutual funds, fixed deposits, gold, PPF/EPF, or crypto.
+          </p>
         </div>
       )}
 
