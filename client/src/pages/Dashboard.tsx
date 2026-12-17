@@ -23,7 +23,6 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   RefreshCw,
-  AlertTriangle,
   Award,
   ArrowRight,
   Plus,
@@ -146,7 +145,6 @@ export default function Dashboard() {
     targetAllocation,
     best,
     worst,
-    updatesDue,
     recentTransactions,
   } = data;
 
@@ -335,33 +333,6 @@ export default function Dashboard() {
           )}
         </div>
       </div>
-
-      {/* Updates Due Alert */}
-      {updatesDue.length > 0 && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-2.5 text-sm text-amber-900 dark:text-amber-200">
-            <AlertTriangle size={16} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
-            <span>
-              <strong className="font-semibold">{updatesDue.length}</strong>{' '}
-              {updatesDue.length === 1 ? 'investment needs' : 'investments need'} a fresh market valuation:
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {updatesDue.map(item => (
-              <Link
-                key={item.id}
-                to={`/investments/${item.id}`}
-                className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors"
-              >
-                <span>{item.name}</span>
-                {item.daysSince !== null && (
-                  <span className="text-[11px] opacity-75">({item.daysSince}d)</span>
-                )}
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* KPI Stat Grid (4 Cards) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
